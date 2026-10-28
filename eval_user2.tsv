@@ -1,0 +1,12 @@
+# User-written questions, second batch (5). Scored separately.
+#
+# Corpus check before writing this file:
+#   salah/ballon 0 hits, unemploy 0, "improve my memory" 0
+#   "build AI model" 0 hits -- LOCAL-LLM.md is about *running* models locally,
+#   not training one, so this is a control with an honest near-miss.
+#   "2 threads beat 4" 1 hit in LOCAL-LLM.md -- the one genuinely answerable row.
+Why didn't Mohamed Salah win the Ballon d'Or?	-	
+What jobs will be available for humans after AI takes over many technology jobs?	-	
+How do I build an AI model on a personal PC?	-	
+How can I improve my memory?	-	
+How can we get the best use of our PC resources?	voice-loop/LOCAL-LLM.md	2 threads beat 4
