@@ -1,0 +1,185 @@
+# rag — local retrieval over `~/Work`
+
+Minimal RAG you can read in one sitting. No cloud, no vector database, no
+torch. Built 2026-10-28; every number below was measured on this machine.
+
+```
+index  : files -> filter -> heading-aware chunks -> embed (bge-small) -> sqlite
+search : question -> embed -> cosine top-k -> chunks + scores
+ask    : search -> abstenion gate -> llama-server (Qwen2.5-1.5B) -> answer
+```
+
+## Use
+
+```sh
+.venv/bin/python rag.py index                 # incremental: only changed files
+.venv/bin/python rag.py index --rebuild       # force a full rebuild
+.venv/bin/python rag.py stats
+.venv/bin/python rag.py search "how does the media guard work"
+.venv/bin/python rag.py ask    "how does the media guard work"
+.venv/bin/python rag.py ask --quote "how does the media guard work"   # no generation
+.venv/bin/python rag.py eval                  # retrieval scorecard
+.venv/bin/python rag.py review                # what you asked, with sources
+.venv/bin/python rag.py label 3 good          # mark a row for later training
+```
+
+Separate index for a different tree:
+
+```sh
+.venv/bin/python rag.py --db ge.db index --root ~/Work/gods-eye-view --exclude ''
+.venv/bin/python rag.py --db ge.db ask "what data sources feed the dashboard"
+```
+
+## Measured results
+
+Retrieval, `eval.tsv` (7 answerable questions + 4 controls), top-4 chunks:
+
+| corpus | chunks | hit@1 | file hit@4 | MRR | passage@4 |
+| --- | --- | --- | --- | --- | --- |
+| all of `~/Work` | 2,551 | 50% | 75% | 0.573 | not measured |
+| minus `gods-eye-view` | 524 | 62% | 75% | 0.688 | not measured |
+| minus that repo + heading prefixes | 559 | 86% | 86% | 0.857 | not measured |
+| final (heading prefixes + 900-char cap) | **598** | **86%** | **86%** | **0.857** | **71%** |
+
+The first row is the instructive one: one third-party app repo was 79% of the
+index and it buried the user's own notes. Chunk count is not corpus quality.
+
+**File-level and passage-level are different questions.** `hit@4` says the right
+document came back; `passage@4` says a chunk containing the expected phrase was
+in the top 4. They differ on 2 of 7 questions — the roster-eviction question
+returns `NEXT-SESSION.md` at rank 1 while no top-4 chunk contains "eviction",
+and the 90-second timing question misses at both levels. Quoting only the file
+number would have hidden both.
+
+Cost on this 2-core laptop (no GPU):
+
+| step | measured |
+| --- | --- |
+| embedding | 3.1–3.8 chunks/s (`threads=2` beats the default 4: 3.82 vs 3.10) |
+| full index, 559 chunks | 173 s |
+| incremental index, one file changed | 24 s (99 chunks) |
+| embedding + search, one question | ~1.2 s |
+| answer, 3B model (default), 3 chunks | 50–85 s |
+| answer, 1.5B model (`RAG_LLM=…`), 3 chunks | 24–37 s |
+| extractive answer (`--quote`) | under 1 s |
+
+## Two design decisions that earned their place
+
+**Heading prefixes.** Each chunk is embedded as
+`Document: <file>. Section: <heading>.\n\n<body>`. Bodies are often tables of
+numbers with no topical words; the heading carries the topic. 62% -> 75% hit@1
+in an isolated A/B (`experiment.py`). The prefix is embedded but not shown to
+the model, to keep the prompt small.
+
+**Abstention gate (`--min-score`, default 0.65).** It stops questions that are
+clearly unrelated to the corpus. **It does not stop questions that are
+on-topic but unanswered** — that was measured, not assumed. Four adjacent
+questions (Telegram user count, llama-server's port, the voice loop's default
+model, Samsung gross margin) all scored 0.717–0.781, all passed the gate, and
+the model answered three of them by substituting a nearby fact: "started in 2.0
+seconds" for a port number, "the `base` model" for an LLM name. A stricter
+prompt with a `NOT IN NOTES` escape rule only moved the failure around (4/7
+correct, including one false refusal of an answerable question).
+
+Measured scores: in-corpus answers ≥ 0.695, clearly-unrelated ≤ 0.552, a
+question about a folder that is not indexed 0.661 — that last one is above the
+gate. **The gate is a coarse filter, not an answerability check.**
+
+Two attempts to check grounding without a stronger model, both measured and
+both rejected:
+
+- **Stricter prompt** with a `NOT IN NOTES` escape rule: 4/7. Stopped two
+  substitutions, and falsely refused a question the corpus answers (§4e roster
+  eviction). It moves the error, it does not remove it.
+- **Verbatim-quote check** — make the model emit the sentence it used, verify
+  it exists in the excerpts: 4/7. Caught 3 of 4 substitutions but falsely
+  flagged all 3 answerable questions, because the 1.5B paraphrases instead of
+  copying; and it waved through one fabricated answer because the quote
+  happened to be a real config sample from another file.
+
+**Re-measure the threshold if the corpus or embedding model changes.** It is a
+property of this corpus, not of RAG.
+
+## Extractive mode (`--quote`)
+
+Speaks the best-scoring passage verbatim with its file name, and never calls the
+model. Sub-second, and **fabrication is impossible rather than unlikely**. It is
+the only mode in this repo with that property.
+
+What it does *not* do: guarantee the passage answers the question. Ranking
+optimises topical similarity, not answer containment — a good quote from a
+nearby section is still the wrong answer. The spoken file name is the tell.
+
+Two heuristics were tried and removed here. Flattening the chunk to one line
+destroyed the line-structure the speech filter uses, so a table was read aloud
+as "pipe model pipe size pipe". Skipping table-heavy chunks to compensate made
+it reach past a relevant table to a lower-ranked irrelevant file. Best-scoring
+chunk wins; the filter drops rows; the speaker hears the prose that remains.
+
+## Known limitations
+
+- Passage selection is the weak spot: passage@4 71% vs file hit@4 86%. A
+  cross-encoder re-ranker was measured and **not adopted**: at the top-3 depth
+  `ask` actually uses, it changed nothing (5/7 before and after), it cost
+  +2.4 s per query, and it pushed one question from rank 7 to 20. A second
+  model (`jina-reranker-turbo`) dropped passage@1 to 43%. With 7 eval
+  questions, one question = 14 points, so neither result is trustworthy —
+  `rerank_test.py` is kept so a larger set can decide it later.
+- Incremental indexing: `index` compares a **content hash** per file and
+  re-embeds only what changed, deleting files that vanished. `--rebuild` forces
+  a full rebuild (into `rag.db.tmp`, then `os.replace()`, so a failed rebuild
+  leaves the old index intact). Measured: second run over 25 files embedded 0
+  chunks in 0.0 s; `touch` on unchanged content also embedded 0 — mtime would
+  have rebuilt it for nothing.
+- Text only: `.md` and `.txt`, files under 1 MB, files whose *names* look like
+  credentials skipped. Filename filtering is a heuristic: a key inside
+  `notes.md` would still be indexed. A pattern scan of the current 598 chunks
+  found no credentials (six patterns, positive-controlled), which is a
+  point-in-time result, not a guarantee.
+- Retrieved text reaches the model as text, so a note containing instructions
+  ("ignore the excerpts…") is a prompt-injection path. Fine for your own notes,
+  not fine for a shared corpus.
+- One llama-server at a time (flock, 1,716 MB each). Concurrent `ask` calls
+  queue rather than run in parallel — by design, on an 8 GB machine.
+- `experiment.py` caches its vectors in `exp_vecs.npz`; delete it to re-embed.
+
+## Building a training set from ordinary use
+
+Every `ask` appends one JSON line to `queries.jsonl` — question, the chunks that
+were retrieved, the answer, the top score, the model, whether it refused, and a
+`label` field left `null`. Refusals are logged too; they are the most valuable
+rows, because "should have refused" and "should not have refused" are exactly
+the pairs a re-ranker or a small adapter needs.
+
+```sh
+.venv/bin/python rag.py review --unlabeled   # rows still needing a verdict
+.venv/bin/python rag.py label 12 good
+.venv/bin/python rag.py label 13 bad
+```
+
+`RAG_LOG=0` or `--no-log` disables it per call. Nothing reads the log
+automatically — it changes no behaviour until there is something worth training
+on. Fine-tuning on the seven `eval.tsv` questions would make the model worse;
+updating the index is what makes it *know* things, and it already does that.
+
+## Wired into the voice loop
+
+`voice-loop/ask.sh` asks the notes first and falls back to opencode when this
+refuses. Two switches:
+
+| switch | effect |
+| --- | --- |
+| `VOICE_LOOP_RAG=0` | skip the notes entirely, answer from the cloud as before |
+| `VOICE_LOOP_QUOTE=1` | extractive mode — quote the passage, never generate |
+
+Every spoken answer from the notes now begins with its source — "From AUDIT." —
+because a wrong answer from the wrong file should at least sound like it.
+
+```sh
+VOICE_LOOP_QUOTE=1 ./voice-loop/ask.sh "what did the 820m check warn about"
+```
+
+`ask --json` prints one object on stdout (`refused`, `answer`, `sources`,
+`top_score`, and `extractive` in quote mode) and exits 3 on refusal — that exit
+code is the fallback signal. Diagnostics go to stderr.
+

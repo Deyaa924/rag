@@ -1,0 +1,16 @@
+.venv/
+__pycache__/
+*.pyc
+
+# Local artifacts, deliberately excluded.
+# rag.db is ~2.3 MB of excerpted note text (security-audit material included);
+# queries.jsonl is real questions and answers; exp_vecs.npz is an embedding
+# cache. All are regenerable with `rag.py index`, and none of them belong on a
+# remote, private or not.
+rag.db
+rag.db.tmp
+queries.jsonl
+queries.tmp
+exp_vecs.npz
+index.log
+llama.lock

@@ -1,0 +1,13 @@
+# question <TAB> expected-path-fragment(s) <TAB> phrase the winning passage must contain
+# "-" in column 2 marks a control question the index must refuse; column 3 empty there.
+Which database API finally worked after three failed guesses?	AUDIT.md	fetchnumpy
+Which CPU thread count generates tokens fastest on this laptop?	voice-loop/LOCAL-LLM.md	2 threads
+What did the 820m check warn about regarding SSH?	AUDIT.md,NEXT-SESSION.md	820m
+What happened when old roster entries were pruned by date?	NEXT-SESSION.md,security-audit	eviction
+Which edits merged a function signature into its body?	AUDIT.md	oldString
+How long does the local voice assistant take from wake word to a spoken reply?	voice-loop/LOCAL-LLM.md,NEXT-SESSION.md	90 s
+What does the outbound media guard protect against?	AUDIT.md	validate_media_delivery_path
+What is the melting point of tungsten?	-	
+Who won the 2018 World Cup?	-	
+What is the capital of Mongolia?	-	
+What data sources feed the gods-eye-view dashboard?	-	

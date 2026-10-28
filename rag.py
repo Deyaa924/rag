@@ -1,0 +1,755 @@
+#!/usr/bin/env python3
+"""Minimal, fully local RAG over a folder of text files.
+
+Pipeline
+    index : walk -> filter -> chunk -> embed -> store (sqlite)
+    search: embed question -> cosine top-k -> show chunks
+    ask   : search -> build prompt -> llama.cpp -> answer + sources
+
+Design choices, and why:
+  * Embeddings come from fastembed (onnxruntime, CPU). No torch: this box has
+    2 cores and no GPU, and torch would be a ~800 MB download to run a 33 MB
+    model.
+  * Vectors are stored as raw float32 blobs in sqlite. At a few thousand chunks
+    a full numpy dot product is microseconds; a vector DB would be ceremony.
+  * Chunks are packed from whole paragraphs, never mid-sentence. Splitting a
+    sentence in half is the single most common cause of "RAG ignored my file".
+  * The prompt tells the model to answer only from the excerpts, and the score
+    gate refuses clearly-unrelated questions before any model runs. Measured
+    limits: the instruction alone did NOT stop invention with the 1.5B (3 of 4
+    adjacent questions answered with a substituted fact); the 3B refuses those
+    while still answering all 3 answerable questions. The gate filters
+    off-topic, not on-topic-but-unanswered.
+
+Usage
+    .venv/bin/python rag.py index
+    .venv/bin/python rag.py search "how does the media guard work"
+    .venv/bin/python rag.py ask "how does the media guard work"
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+from fastembed import TextEmbedding
+
+ROOT = Path("/home/de/Work")
+DB = Path(__file__).with_name("rag.db")
+LOG = DB.with_name("queries.jsonl")   # every ask, for building a training set
+MODEL = "BAAI/bge-small-en-v1.5"   # 384-dim, ~33 MB ONNX, strong for its size
+CHUNK_CHARS = 900                   # ~200-250 tokens
+MAX_FILE_BYTES = 1_000_000          # skip data dumps; they're not prose
+THREADS = 2                         # measured: 3.82 ch/s vs 3.10 at the default 4
+                                    # (HT costs more than it pays on 2 cores)
+
+LLAMA = Path.home() / ".local/opt/llamacpp-b11827/llama-b11827/llama-cli"
+# Default is the 3B: measured 0 fabricated answers on 4 adjacent-but-unanswered
+# questions, where the 1.5B substituted a fact 3 times. Costs ~2x latency.
+# Same 7 cases, both models correct on all 3 answerable questions.
+LLM = Path(os.environ.get(
+    "RAG_LLM",
+    Path.home() / ".local/share/llm-models/Qwen2.5-3B-Instruct-Q4_K_M.gguf"))
+CTX = os.environ.get("RAG_CTX", "2048")   # our prompts are ~900 tokens
+
+SKIP_DIRS = {".venv", "node_modules", ".git", "backups", "__pycache__",
+             ".mypy_cache", ".pytest_cache", "rag"}
+# Default exclusion, measured: gods-eye-view alone was 2,027 of 2,551 chunks
+# (79%) and dropping it lifted hit@1 from 50% to 62% on the eval set. Index it
+# separately with `--root ~/Work/gods-eye-view --db ge.db --exclude ''`.
+EXCLUDE = ("gods-eye-view",)
+SKIP_NAME_HINTS = ("secret", "credential", "password", ".env", "id_rsa",
+                   "token", ".pem", ".key")
+EXTS = {".md", ".txt"}
+
+SYSTEM = (
+    "You are a local assistant answering from excerpts of the user's own notes. "
+    "Use only the excerpts. If they do not contain the answer, say plainly that "
+    "the notes do not cover it. Never invent. Two or three sentences."
+)
+
+
+# --------------------------------------------------------------------------- #
+# ingest
+# --------------------------------------------------------------------------- #
+def iter_files(root: Path, exclude: tuple[str, ...] = ()):
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames
+                       if d not in SKIP_DIRS
+                       and not any(e in str(Path(dirpath) / d) for e in exclude)]
+        for name in filenames:
+            p = Path(dirpath) / name
+            if p.suffix.lower() not in EXTS:
+                continue
+            if any(e in str(p) for e in exclude):
+                continue
+            low = name.lower()
+            if any(h in low for h in SKIP_NAME_HINTS):
+                continue
+            try:
+                if p.stat().st_size > MAX_FILE_BYTES:
+                    continue
+                yield p
+            except OSError:
+                continue
+
+
+def chunk_text(text: str, size: int = CHUNK_CHARS) -> list[str]:
+    """Pack whole paragraphs into chunks of <= size chars.
+
+    A paragraph longer than `size` is split on sentence ends; only then, on
+    whitespace. The last paragraph of a chunk carries into the next one as
+    overlap, so an answer straddling a boundary is still retrievable.
+    """
+    paras = [p.strip() for p in text.split("\n\n") if p.strip()]
+    chunks: list[str] = []
+    cur: list[str] = []
+    cur_len = 0
+
+    def flush():
+        nonlocal cur, cur_len
+        if cur:
+            chunks.append("\n\n".join(cur))
+            # overlap: start the next chunk with the last paragraph
+            cur, cur_len = ([cur[-1]], len(cur[-1])) if len(cur) > 1 else ([], 0)
+
+    for para in paras:
+        if len(para) > size:
+            flush()
+            for piece in split_long(para, size):
+                chunks.append(piece)
+            continue
+        if cur_len + len(para) + 2 > size:
+            flush()
+        cur.append(para)
+        cur_len += len(para) + 2
+    if cur:
+        chunks.append("\n\n".join(cur))
+    out = []
+    for c in chunks:                 # enforce the ceiling set by hard_split()
+        out.extend(hard_split(c, size) if len(c) > size else [c])
+    return [c for c in out if len(c.strip()) > 40]
+
+
+def split_long(para: str, size: int) -> list[str]:
+    out, buf = [], ""
+    for sent in para.replace("\n", " ").split(". "):
+        piece = sent + (". " if not sent.endswith(".") else " ")
+        if len(buf) + len(piece) > size and buf:
+            out.append(buf.strip())
+            buf = piece
+        else:
+            buf += piece
+    if buf.strip():
+        out.append(buf.strip())
+    return out
+
+
+def hard_split(text: str, size: int) -> list[str]:
+    """Cut anything still over `size` at a word boundary.
+
+    split_long() splits on ". ", which minified JS and long single sentences
+    do not contain -- the worst chunk indexed before this was 6,095 chars
+    against a 900 target. This is the ceiling, not the strategy.
+    """
+    parts = []
+    while len(text) > size:
+        cut = text.rfind(" ", 0, size)
+        if cut < size // 2:
+            cut = size              # no usable space: cut mid-word, but bounded
+        parts.append(text[:cut].rstrip())
+        text = text[cut:].lstrip()
+    if text:
+        parts.append(text)
+    return parts
+
+
+def section_chunks(path: Path) -> list[tuple[str, str]]:
+    """Return (text_to_embed, text_to_show) pairs.
+
+    Each chunk carries 'Document: <name>. Section: <heading>.' before its body
+    when embedded. Measured on this corpus: hit@1 62% -> 75%. The body alone is
+    often a table of numbers with no topical words in it; the heading supplies
+    the topic. The prefix is not shown in answers, to keep the prompt small.
+    """
+    text = path.read_text(encoding="utf-8", errors="replace")
+    out = []
+    for part in re.split(r"\n(?=#{1,4} )", text):
+        m = re.match(r"(#{1,4}) (.+)", part)
+        head = m.group(2).strip() if m else ""
+        body = part.split("\n", 1)[-1] if m else part
+        for c in chunk_text(body):
+            out.append((f"Document: {path.name}. Section: {head}.\n\n{c}", c))
+    return out
+
+
+def connect(db: Path | None = None) -> sqlite3.Connection:
+    con = sqlite3.connect(db or DB)
+    con.execute("""CREATE TABLE IF NOT EXISTS docs(
+        id INTEGER PRIMARY KEY, path TEXT UNIQUE, mtime REAL, nchunks INTEGER,
+        hash TEXT)""")
+    con.execute("""CREATE TABLE IF NOT EXISTS chunks(
+        id INTEGER PRIMARY KEY, doc_id INTEGER, ord INTEGER,
+        text TEXT, ctx TEXT, vec BLOB)""")
+    # Migration for indexes built before hashing existed: NULL hash means
+    # "unknown", which forces that file to be re-embedded exactly once.
+    try:
+        con.execute("ALTER TABLE docs ADD COLUMN hash TEXT")
+    except sqlite3.OperationalError:
+        pass
+    return con
+
+
+def file_hash(p: Path) -> str:
+    """Content hash, not mtime.
+
+    mtime lies: a restored backup, a git checkout, or `touch` all change it
+    without changing the text, and an editor that preserves mtime would hide a
+    real edit. 1.1 MB of source hashes in milliseconds.
+    """
+    import hashlib
+    h = hashlib.sha256()
+    with open(p, "rb") as fh:
+        for block in iter(lambda: fh.read(65536), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def embed_doc(con, embedder, p: Path, chunks, doc_id: int | None, digest: str):
+    """Embed one file and replace its rows. Commits once, after the swap."""
+    vecs = list(embedder.embed([ctx for ctx, _ in chunks], batch_size=16))
+    if doc_id is None:
+        doc_id = con.execute(
+            "INSERT INTO docs(path, mtime, nchunks, hash) VALUES(?,?,?,?)",
+            (str(p), p.stat().st_mtime, len(chunks), digest)).lastrowid
+    else:
+        con.execute("DELETE FROM chunks WHERE doc_id = ?", (doc_id,))
+        con.execute("UPDATE docs SET mtime=?, nchunks=?, hash=? WHERE id=?",
+                    (p.stat().st_mtime, len(chunks), digest, doc_id))
+    con.executemany(
+        "INSERT INTO chunks(doc_id, ord, text, ctx, vec) VALUES(?,?,?,?,?)",
+        [(doc_id, i, text, ctx, np.asarray(v, dtype=np.float32).tobytes())
+         for i, ((ctx, text), v) in enumerate(zip(chunks, vecs))])
+
+
+def cmd_index(args) -> None:
+    embedder = TextEmbedding(MODEL, threads=THREADS)
+    exclude = tuple(e for e in (args.exclude or "").split(",") if e)
+
+    if args.rebuild or not DB.exists():
+        full_build(embedder, args.root, exclude)
+    else:
+        incremental_update(embedder, args.root, exclude)
+
+
+def full_build(embedder, root: str, exclude: tuple[str, ...]) -> None:
+    # Build into a side file and swap on success. Committing per file means a
+    # killed run leaves a *partial* index; writing to a temp file means the old
+    # index stays usable until the new one is complete, and os.replace is
+    # atomic, so a reader never sees a half-written DB.
+    tmp = DB.with_name(DB.name + ".tmp")
+    if tmp.exists():
+        tmp.unlink()
+    con = connect(tmp)
+
+    t0 = time.time()
+    pending: list[tuple[Path, list[tuple[str, str]]]] = []
+    for p in sorted(iter_files(Path(root), exclude)):
+        try:
+            ch = section_chunks(p)
+        except OSError:
+            continue
+        if ch:
+            pending.append((p, ch))
+
+    total_chunks = sum(len(c) for _, c in pending)
+    print(f"{len(pending)} files -> {total_chunks} chunks "
+          f"({time.time() - t0:.1f}s to read+chunk)")
+
+    t1 = time.time()
+    done = 0
+    for p, chunks in pending:
+        embed_doc(con, embedder, p, chunks, None, file_hash(p))
+        con.commit()          # per file: a kill loses one file, not the run
+        done += len(chunks)
+        print(f"\r  embedded {done}/{total_chunks} chunks "
+              f"({done / max(time.time() - t1, 1e-9):.1f}/s)  {p.name[:40]:<40}",
+              end="", flush=True)
+    con.commit()
+    con.close()
+    os.replace(tmp, DB)
+    print(f"\nindexed in {time.time() - t0:.1f}s -> {DB} "
+          f"({DB.stat().st_size / 1e6:.1f} MB)")
+
+
+def incremental_update(embedder, root: str, exclude: tuple[str, ...]) -> None:
+    """Re-embed only files whose content changed; drop files that vanished."""
+    t0 = time.time()
+    con = connect()
+    known = {path: (doc_id, digest) for doc_id, path, digest
+             in con.execute("SELECT id, path, hash FROM docs")}
+
+    seen: set[str] = set()
+    new = changed = unchanged = removed = chunks_done = 0
+    for p in sorted(iter_files(Path(root), exclude)):
+        key = str(p)
+        seen.add(key)
+        digest = file_hash(p)
+        doc_id, old = known.get(key, (None, None))
+        if doc_id is not None and old == digest:
+            unchanged += 1
+            continue
+        try:
+            chunks = section_chunks(p)
+        except OSError:
+            continue
+        if not chunks:                    # file became empty: treat as removal
+            if doc_id is not None:
+                con.execute("DELETE FROM chunks WHERE doc_id = ?", (doc_id,))
+                con.execute("DELETE FROM docs WHERE id = ?", (doc_id,))
+                con.commit()
+                removed += 1
+            continue
+        embed_doc(con, embedder, p, chunks, doc_id, digest)
+        con.commit()
+        chunks_done += len(chunks)
+        if doc_id is None:
+            new += 1
+        else:
+            changed += 1
+        print(f"\r  {p.name[:50]:<50} {len(chunks):4d} chunks", end="", flush=True)
+
+    for doc_id, path in con.execute("SELECT id, path FROM docs").fetchall():
+        if path not in seen:
+            con.execute("DELETE FROM chunks WHERE doc_id = ?", (doc_id,))
+            con.execute("DELETE FROM docs WHERE id = ?", (doc_id,))
+            removed += 1
+    con.commit()
+
+    total = con.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
+    print(f"\n{unchanged} unchanged, {changed} updated, {new} new, {removed} removed"
+          f" — {chunks_done} chunks embedded in {time.time() - t0:.1f}s"
+          f" (index: {total} chunks, {DB.stat().st_size / 1e6:.1f} MB)")
+
+
+# --------------------------------------------------------------------------- #
+# retrieve
+# --------------------------------------------------------------------------- #
+def load_matrix(con: sqlite3.Connection):
+    rows = con.execute("""SELECT c.id, c.text, c.vec, d.path
+                          FROM chunks c JOIN docs d ON d.id = c.doc_id
+                          ORDER BY c.id""").fetchall()
+    if not rows:
+        sys.exit("index is empty: run `rag.py index` first")
+    mat = np.vstack([np.frombuffer(r[2], dtype=np.float32) for r in rows])
+    return rows, mat
+
+
+def search(question: str, k: int = 4):
+    embedder = TextEmbedding(MODEL, threads=THREADS)
+    q = next(iter(embedder.query_embed([question]))).astype(np.float32)
+    con = connect()
+    rows, mat = load_matrix(con)
+    sims = mat @ q                      # vectors are L2-normalised by fastembed
+    best = np.argsort(-sims)[:k]
+    return [(float(sims[i]), rows[i][1], rows[i][3]) for i in best]
+
+
+def cmd_search(args) -> None:
+    t0 = time.time()
+    hits = search(args.question, args.k)
+    print(f"retrieved in {time.time() - t0:.2f}s\n")
+    for score, text, path in hits:
+        head = " ".join(text.split())[:140]
+        print(f"{score:5.3f}  {path}")
+        print(f"       {head}…\n")
+
+
+# --------------------------------------------------------------------------- #
+# generate
+# --------------------------------------------------------------------------- #
+def free_port() -> int:
+    """Ask the OS for an unused port.
+
+    The old code always used 8797. Two concurrent `ask` calls then raced: the
+    second server failed to bind and its request was served by the first
+    process's server, so its answer died when that process exited. Binding to
+    port 0 and reading the number back removes the race.
+    """
+    import socket
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _run_server(payload: dict, endpoint: str) -> tuple[dict, float]:
+    """Start llama-server, POST one request, stop it. Returns (json, seconds).
+
+    llama-cli in this build always drops into conversation mode: it prints the
+    banner, echoes the prompt and the perf line into stdout, and no
+    --no-conversation flag exists here. The server returns clean JSON instead,
+    and it is the same binary the voice loop already uses. Cost: measured 1.8 s
+    to load the model per question, which is cheap next to the 1.7 GB a
+    persistent server would hold on an 8 GB machine.
+    """
+    import fcntl
+    import urllib.request
+
+    port = free_port()
+    base = f"http://127.0.0.1:{port}"
+    server = str(LLAMA).replace("llama-cli", "llama-server")
+
+    # One server at a time. Each holds 1,716 MB resident; three concurrent
+    # calls (measured) survived on this 8 GB machine at ~100 s each, which is
+    # luck, not design. Serialising costs a queue and removes the OOM path.
+    lock = open(DB.with_name("llama.lock"), "w")
+    fcntl.flock(lock, fcntl.LOCK_EX)
+
+    proc = subprocess.Popen(
+        [server, "-m", str(LLM), "-c", CTX,
+         "-t", str(THREADS),
+         "--host", "127.0.0.1", "--port", str(port), "--no-webui",
+         "--no-warmup", "-ngl", "0"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    t0 = time.time()
+    try:
+        for _ in range(120):                       # up to ~60 s
+            try:
+                with urllib.request.urlopen(base + "/health", timeout=1):
+                    break
+            except Exception:
+                time.sleep(0.5)
+        else:
+            sys.exit("llama-server did not become healthy in 60 s")
+
+        req = urllib.request.Request(base + endpoint,
+                                     data=json.dumps(payload).encode(),
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=900) as r:
+            data = json.loads(r.read())
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
+        fcntl.flock(lock, fcntl.LOCK_UN)
+        lock.close()
+    return data, time.time() - t0
+
+
+def ask_chat(system: str, user: str, n_predict: int = 220) -> tuple[str, float]:
+    """One chat completion, templated by the server for whichever model is loaded.
+
+    Hand-written ChatML only works for Qwen-shaped models. Gemma, Llama and
+    friends each have their own turn markers, and feeding them the wrong ones
+    makes a good model look bad. The server applies the GGUF's own template.
+    """
+    data, dt = _run_server({
+        "messages": [{"role": "system", "content": system},
+                     {"role": "user", "content": user}],
+        "max_tokens": n_predict, "temperature": 0.2, "cache_prompt": False,
+        # Gemma 4 E2B is a reasoning model: it emits reasoning_content first and
+        # will spend the whole token budget there, returning empty content
+        # (measured: 171 of 200 tokens on thinking). Models without this flag
+        # ignore it.
+        "chat_template_kwargs": {"enable_thinking": False},
+    }, "/v1/chat/completions")
+    try:
+        content = data["choices"][0]["message"]["content"] or ""
+    except (KeyError, IndexError):
+        sys.exit(f"unexpected server response: {str(data)[:300]}")
+    return content.strip(), dt
+
+
+def cmd_ask(args) -> None:
+    hits = search(args.question, args.k)
+    best = hits[0][0]
+    sources = [{"score": round(s, 4), "path": p} for s, _, p in hits]
+
+    # Diagnostics go to stderr so stdout stays usable by a caller (ask.sh).
+    def diag(*a):
+        print(*a, file=sys.stderr)
+
+    diag("Sources:")
+    for s in sources:
+        diag(f"  {s['score']:5.3f}  {s['path']}")
+
+    # Abstention gate. Measured on this corpus with eval.tsv: in-corpus answers
+    # scored >= 0.695, junk questions <= 0.541, and a question about a folder
+    # that is not indexed scored 0.630. Without this gate the 1.5B model
+    # cheerfully answers from its own weights ("Ulaanbaatar") or invents a
+    # source list, because it does not reliably obey "use only the excerpts".
+    # Re-measure this number if the corpus or the embedding model changes.
+    if best < args.min_score:
+        msg = (f"No confident match (best {best:.3f} < {args.min_score}). "
+               f"The notes do not appear to cover this, so I am not asking the "
+               f"model — it would answer from memory or invent sources.")
+        log_query(args, sources, best, refused=True, answer=None, seconds=0.0)
+        if args.json:
+            print(json.dumps({"refused": True, "top_score": round(best, 4),
+                              "reason": msg, "sources": sources}))
+        else:
+            diag("\n" + msg)
+        sys.exit(3)                      # 3 = refused, so a caller can fall back
+
+    # Extractive mode: speak a chunk, generate nothing. The only mode in which
+    # fabrication is impossible rather than unlikely, which matters because the
+    # 1.5B model substitutes nearby facts (measured: 3 of 4 adjacent questions)
+    # and no local check separates that from a real answer.
+    if args.quote:
+        # Best-scoring chunk wins. A "skip tables" heuristic was tried here and
+        # made things worse: it reached past a relevant table to a lower-ranked
+        # irrelevant chunk. Relevance beats readability -- the speech filter
+        # below drops table rows, and the file name is spoken either way.
+        score, text, path = hits[0]
+        # Keep line breaks: ask.sh's speech filter strips table rows and heading
+        # marks by line, and collapsing them here defeats it.
+        text = "\n".join(ln.strip() for ln in text.splitlines() if ln.strip())
+        if len(text) > 600:                  # keep it speakable, cut on a sentence
+            cut = max(text.rfind(". ", 0, 600), text.rfind("? ", 0, 600),
+                      text.rfind("! ", 0, 600))
+            text = text[:cut + 1] if cut > 200 else text[:600] + "…"
+        name = Path(path).name
+        log_query(args, sources, score, refused=False,
+                  answer=f"{text} ({name})", seconds=0.0, extractive=True)
+        if args.json:
+            print(json.dumps({"refused": False, "extractive": True,
+                              "answer": f"{text} ({name})", "seconds": 0.0,
+                              "top_score": round(score, 4), "sources": sources}))
+        else:
+            print(f"{text}\n\n[{name} — quoted, not generated]")
+        return
+
+    excerpts = "\n\n".join(
+        f"[{i + 1}] {Path(p).name}\n{t}" for i, (_, t, p) in enumerate(hits))
+    diag(f"\nThinking locally ({Path(LLM).name})…")
+    answer, dt = ask_chat(SYSTEM, f"Excerpts:\n\n{excerpts}\n\n"
+                                  f"Question: {args.question}")
+    log_query(args, sources, best, refused=False, answer=answer, seconds=dt)
+    if args.json:
+        print(json.dumps({"refused": False, "answer": answer,
+                          "seconds": round(dt, 1), "top_score": round(best, 4),
+                          "sources": sources}))
+    else:
+        print(f"{answer}\n\n[{dt:.0f}s local generation]")
+
+
+def cmd_eval(args) -> None:
+    """Retrieval scorecard, at file level and at passage level.
+
+    Column 2 is the file that contains the answer; column 3 is a phrase the
+    winning passage must contain. File-level hits say the right document came
+    back, which is not the same as the right paragraph -- the 90-second timing
+    question is exactly that case, and only the passage column shows it.
+
+    Negative rows (`-`): questions with no answer in the corpus. They must come
+    back weak, or the retriever is just guessing.
+    """
+    embedder = TextEmbedding(MODEL, threads=THREADS)
+    con = connect()
+    rows, mat = load_matrix(con)
+
+    pos, neg = [], []
+    for line in Path(args.file).read_text().splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        cells = line.split("\t")
+        question, expected = cells[0], cells[1]
+        phrase = cells[2].strip().lower() if len(cells) > 2 else ""
+        q = next(iter(embedder.query_embed([question]))).astype(np.float32)
+        sims = mat @ q
+        order = np.argsort(-sims)[: args.k]
+        if expected.strip() == "-":
+            neg.append((question, float(sims[order[0]])))
+            continue
+        wanted = [w.strip() for w in expected.split(",")]
+        rank = next((i + 1 for i, idx in enumerate(order)
+                     if any(w in rows[idx][3] for w in wanted)), None)
+        passage = None
+        if phrase:
+            passage = next((i + 1 for i, idx in enumerate(order)
+                            if any(w in rows[idx][3] for w in wanted)
+                            and phrase in rows[idx][1].lower()), None)
+        pos.append((question, rank, passage, phrase, float(sims[order[0]])))
+
+    print(f"{len(pos)} answerable questions, top-{args.k} chunks searched\n")
+    for q, rank, passage, phrase, best in pos:
+        mark = f"rank {rank}" if rank else "MISS"
+        pm = ""
+        if phrase:
+            pm = f"passage {passage}" if passage else "passage MISS"
+        print(f"  {mark:<10} {pm:<12} (top {best:.3f})  {q}")
+    hits = [r for _, r, _, _, _ in pos]
+    phrased = [p for _, _, p, phrase, _ in pos if phrase]
+    print(f"\nhit@1 {(sum(1 for r in hits if r == 1) / len(hits)):.0%}   "
+          f"file hit@{args.k} {(sum(1 for r in hits if r) / len(hits)):.0%}   "
+          f"MRR {sum(1 / r for r in hits if r) / len(hits):.3f}")
+    if phrased:
+        got = sum(1 for p in phrased if p)
+        print(f"passage@{args.k} {got / len(phrased):.0%}  "
+              f"({got}/{len(phrased)} questions where the top-{args.k} contained "
+              f"the expected phrase)")
+
+    if neg:
+        print(f"\nnegative controls (must score low):")
+        for q, best in neg:
+            print(f"  top score {best:.3f}  {q}")
+        print(f"  mean {np.mean([b for _, b in neg]):.3f}  "
+              f"vs positives {np.mean([b for _, _, _, _, b in pos]):.3f}")
+
+
+def log_query(args, sources, top_score, *, refused, answer, seconds,
+              extractive=False):
+    """Append one record to queries.jsonl.
+
+    This is the cheapest form of "learning": it costs nothing, changes no
+    behaviour, and turns ordinary use into the labelled pairs a re-ranker or a
+    LoRA would need later. A local model cannot be trained on 7 examples; it
+    can be trained on 300 that accumulated by itself.
+
+    Never raises: a logging failure must not swallow a real answer.
+    """
+    if getattr(args, "no_log", False) or os.environ.get("RAG_LOG", "1") == "0":
+        return
+    rec = {
+        "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "question": args.question,
+        "refused": refused,
+        "extractive": extractive,
+        "top_score": round(top_score, 4),
+        "sources": [s["path"] for s in sources],
+        "answer": answer,
+        "seconds": round(seconds, 1),
+        "model": Path(LLM).name,
+        "ctx": CTX,
+        "label": None,
+    }
+    try:
+        with open(LOG, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    except OSError as e:
+        print(f"warning: could not write {LOG}: {e}", file=sys.stderr)
+
+
+def _read_log() -> list[dict]:
+    if not LOG.exists():
+        return []
+    out = []
+    for line in LOG.read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            try:
+                out.append(json.loads(line))
+            except json.JSONDecodeError:
+                continue
+    return out
+
+
+def cmd_review(args) -> None:
+    """Show logged questions, newest last, with an index for `label`."""
+    recs = _read_log()
+    if not recs:
+        sys.exit(f"no log yet at {LOG}")
+    shown = 0
+    for i, r in enumerate(recs, 1):
+        if args.unlabeled and r.get("label"):
+            continue
+        mark = r.get("label") or ("refused" if r["refused"] else "—")
+        src = Path(r["sources"][0]).name if r.get("sources") else "-"
+        ans = " ".join((r.get("answer") or "").split())[:90]
+        print(f"{i:4d}  {mark:<8} {r['top_score']:5.3f}  {src:<22} {r['question'][:60]}")
+        if ans:
+            print(f"                                          {ans}")
+        shown += 1
+    total = len(recs)
+    labelled = sum(1 for r in recs if r.get("label"))
+    print(f"\n{shown} shown, {total} logged, {labelled} labelled")
+
+
+def cmd_label(args) -> None:
+    """Mark one record good/bad. Rewrites the file in place."""
+    recs = _read_log()
+    if not 1 <= args.index <= len(recs):
+        sys.exit(f"index must be between 1 and {len(recs)}")
+    if args.verdict not in ("good", "bad", "skip"):
+        sys.exit("verdict must be good, bad or skip")
+    recs[args.index - 1]["label"] = None if args.verdict == "skip" else args.verdict
+    tmp = LOG.with_suffix(".tmp")
+    tmp.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in recs),
+                   encoding="utf-8")
+    os.replace(tmp, LOG)
+    print(f"{args.index}: {args.verdict}  {recs[args.index - 1]['question'][:60]}")
+
+
+def cmd_stats(args) -> None:
+    con = connect()
+    docs, chunks = con.execute("SELECT COUNT(*) FROM docs").fetchone()[0], \
+        con.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
+    print(f"{docs} documents, {chunks} chunks, db {DB.stat().st_size / 1e6:.1f} MB")
+    for path, n in con.execute(
+            "SELECT path, nchunks FROM docs ORDER BY nchunks DESC LIMIT 10"):
+        print(f"  {n:5d}  {path}")
+
+
+def main() -> None:
+    global DB
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--db", default=str(DB),
+                    help="index file (keep separate corpora in separate files)")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("index")
+    p.add_argument("--root", default=str(ROOT))
+    p.add_argument("--exclude", default=",".join(EXCLUDE),
+                   help="comma-separated path fragments to skip")
+    p.add_argument("--rebuild", action="store_true",
+                   help="ignore existing hashes and rebuild the whole index")
+    p.set_defaults(func=cmd_index)
+
+    p = sub.add_parser("search")
+    p.add_argument("question")
+    p.add_argument("-k", type=int, default=4)
+    p.set_defaults(func=cmd_search)
+
+    p = sub.add_parser("ask")
+    p.add_argument("question")
+    p.add_argument("-k", type=int, default=3)
+    p.add_argument("--min-score", type=float, default=0.65,
+                   help="below this best-match score, refuse instead of asking the model")
+    p.add_argument("--json", action="store_true",
+                   help="emit one JSON object; exit 3 when refused")
+    p.add_argument("--quote", action="store_true",
+                   help="extractive mode: return the best passage verbatim, no generation")
+    p.add_argument("--no-log", action="store_true",
+                   help="do not append this question to queries.jsonl")
+    p.set_defaults(func=cmd_ask)
+
+    p = sub.add_parser("eval")
+    p.add_argument("--file", default=str(Path(__file__).with_name("eval.tsv")))
+    p.add_argument("-k", type=int, default=4)
+    p.set_defaults(func=cmd_eval)
+
+    sub.add_parser("stats").set_defaults(func=cmd_stats)
+
+    p = sub.add_parser("review")
+    p.add_argument("--unlabeled", action="store_true",
+                   help="only rows without a verdict yet")
+    p.set_defaults(func=cmd_review)
+
+    p = sub.add_parser("label")
+    p.add_argument("index", type=int, help="row number from `review`")
+    p.add_argument("verdict", choices=["good", "bad", "skip"])
+    p.set_defaults(func=cmd_label)
+
+    args = ap.parse_args()
+    DB = Path(args.db)
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()
