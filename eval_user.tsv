@@ -1,0 +1,13 @@
+# User-written questions, first three. Scored separately from eval.tsv and
+# eval_assistant.tsv.
+#
+# Column 2 is "-" where the corpus has no answering passage. Those are controls:
+# the correct behaviour is to say the notes don't cover it. Forcing them onto the
+# nearest file would score well and mean nothing.
+#
+# Q1 note: the only mention of Power BI is an open thread in NEXT-SESSION.md §7
+# ("Power BI version of the dashboard left open"). SAMSUNG-UAE-ANALYSIS.md is an
+# analysis of sales data, not a how-to for building a report. So: control.
+How can we create a PBI report from raw data, a summary, and an Excel dashboard?	-	
+Does coffee bad for health?	-	
+Does the local LLM leak data?	voice-loop/LOCAL-LLM.md	nothing leaves the machine

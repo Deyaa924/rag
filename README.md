@@ -138,6 +138,13 @@ chunk wins; the filter drops rows; the speaker hears the prose that remains.
   model (`jina-reranker-turbo`) dropped passage@1 to 43%. With 7 eval
   questions, one question = 14 points, so neither result is trustworthy —
   `rerank_test.py` is kept so a larger set can decide it later.
+- **False refusals are the dangerous failure.** Measured: "does the local LLM leak
+  data" retrieved `LOCAL-LLM.md` at rank 1 but the answering sentence at rank 9,
+  so the model was handed unrelated excerpts and correctly said the notes don't
+  cover it — while they do. It misses because that fact sits in a *Verdict*
+  section whose words are about wall time and tool use, not privacy, so no
+  similarity search finds it. The cheap fix is authoring, not tuning: give the
+  fact a heading that names the concept.
 - Incremental indexing: `index` compares a **content hash** per file and
   re-embeds only what changed, deleting files that vanished. `--rebuild` forces
   a full rebuild (into `rag.db.tmp`, then `os.replace()`, so a failed rebuild
