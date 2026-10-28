@@ -1,0 +1,9 @@
+# User-written questions, third batch (4). Scored separately.
+#
+# Corpus check: "wake word" 14 hits (NEXT-SESSION §9e), "held-out" 1,
+# "linux-lts" 2 and "bluetooth" 24 (NEXT-SESSION §9f), "kali" 0,
+# "python library" 0, "data analysis" 0.
+Why is the wake word still not working properly?	NEXT-SESSION.md	held-out
+How can we find the best Python library for data analysis work?	-	
+Can we modify the system kernel to improve it and fix the bugs?	NEXT-SESSION.md	linux-lts
+Does Omarchy have all the tools that Kali has?	-	
