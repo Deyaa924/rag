@@ -1,0 +1,20 @@
+# Assistant-written half of the evaluation set. Written BLIND: from file names and
+# project titles only, without reading the target passages. Every phrase in
+# column 3 was then verified with grep to exist in the named file.
+#
+# Why the label matters: my questions share the documents' vocabulary more than
+# yours will, so this set is expected to score HIGHER than real questions do.
+# Report it separately, never merged with the user-written set.
+#
+# column 1 question | column 2 expected file fragment(s) | column 3 phrase the passage must contain
+What do I need to bring the fake wifi hotspot back up?	decoy-ap/README.md	hostapd
+What does the backup setup actually run on?	herm-backup/README.md	restic
+What is going on with Samsung discounts in the UAE?	SAMSUNG-UAE-ANALYSIS.md	discount
+How bad were the things the security audit found?	security-audit/herm-bot/run-1/REPORT.md	severity
+What still needs double-checking from the audit?	security-audit/herm-bot/run-1/NEEDS-VALIDATION.md	validate
+What is the charting stack running on?	data-viz/README.md	duckdb
+How do I get the Telegram bot installed?	telegram-opencode-bot/INSTALL.md	npm
+How do I talk to the phone over the cable?	android-docker/README.md	adb
+What is the monthly cost of the VPS?	-	
+Which coffee shop do I usually work from?	-	
+How many people work in the Dubai office?	-	

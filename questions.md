@@ -1,14 +1,32 @@
 # Questions I would actually ask
 
-One per line, plain language, no numbering or formatting needed. Phrase them the
-way you would say them out loud — that is what the embeddings will see.
+Two halves, scored separately — never merged.
 
-Send me these, or type them here and say "done". Aim for 10–15. Mix it up:
-some things you know are in the notes, some you are not sure about, and any
-question you would *expect* it to fail. **A question the notes cannot answer is
-as useful as one they can** — it tests whether the thing admits it.
+## Yours (missing)
 
-I will, for each one:
+One per line, plain language, no numbering. Phrase them the way you would say
+them out loud; that is what the embeddings see. 8–10 is plenty. Include a couple
+you expect it to fail, and any question you would *want* it to refuse.
+
+## Mine (written, blind)
+
+`eval_assistant.tsv` — 8 questions I wrote from file titles only, on documents I
+never opened, plus 3 controls. Phrase-verified with `grep`, then scored.
+
+Result, so you know what the exercise is for:
+
+| set | file hit@4 | passage@4 |
+| --- | --- | --- |
+| questions written by someone who had read the passages | 86% | 71% |
+| blind questions on unread documents | **62%** | **38%** |
+
+That gap is why yours matter. I had predicted my blind set would score *higher*
+from vocabulary leakage; it scored far lower, which means the earlier 86% was
+measuring my familiarity with the corpus, not the retriever's usefulness to you.
+
+---
+
+I will, for each of your questions:
 
 1. find the passage that actually answers it, if any exists;
 2. verify the phrase I score against is really in that file (`grep`, not memory);
@@ -16,6 +34,7 @@ I will, for each one:
 4. only then run it as a test.
 
 Anything I cannot map honestly gets marked as a control, not forced onto a file.
+
 
 ---
 

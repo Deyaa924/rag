@@ -40,6 +40,19 @@ Retrieval, `eval.tsv` (7 answerable questions + 4 controls), top-4 chunks:
 | minus `gods-eye-view` | 524 | 62% | 75% | 0.688 | not measured |
 | minus that repo + heading prefixes | 559 | 86% | 86% | 0.857 | not measured |
 | final (heading prefixes + 900-char cap) | **598** | **86%** | **86%** | **0.857** | **71%** |
+| **blind set, documents never read** | 604 | **38%** | **62%** | **0.469** | **38%** |
+
+**Read the last row before trusting any of the others.** The 86% was measured with
+questions written by someone who had read the passages — a test that got
+accidentally easy. `eval_assistant.tsv` is 8 questions written from file titles
+only, on documents never opened, then phrase-verified. Same retriever, same
+metric: **38%**. One failure was total — "how do I talk to the phone over the
+cable" placed `android-docker/README.md` at rank **173 of 604**, because the
+question shares no vocabulary with the answer.
+
+Real accuracy sits somewhere between those rows and stays unsettled until the
+hand-written set exists. A number quoted without saying which set produced it is
+misleading — including every number I quoted before this row existed.
 
 The first row is the instructive one: one third-party app repo was 79% of the
 index and it buried the user's own notes. Chunk count is not corpus quality.
