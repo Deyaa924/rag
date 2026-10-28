@@ -541,12 +541,13 @@ def cmd_ask(args) -> None:
 
 
 def cmd_eval(args) -> None:
-    """Retrieval scorecard, at file level and at passage level.
+    """Retrieval scorecard, at file level and at passage level, per source.
 
     Column 2 is the file that contains the answer; column 3 is a phrase the
-    winning passage must contain. File-level hits say the right document came
-    back, which is not the same as the right paragraph -- the 90-second timing
-    question is exactly that case, and only the passage column shows it.
+    winning passage must contain; column 4 is where the question came from
+    (tuned / blind / user). Reporting per source matters because those sets are
+    not equally hard: `tuned` was written with the passages already read and
+    scored 86%, `blind` scored 38% on the same retriever.
 
     Negative rows (`-`): questions with no answer in the corpus. They must come
     back weak, or the retriever is just guessing.
@@ -562,11 +563,12 @@ def cmd_eval(args) -> None:
         cells = line.split("\t")
         question, expected = cells[0], cells[1]
         phrase = cells[2].strip().lower() if len(cells) > 2 else ""
+        source = cells[3].strip() if len(cells) > 3 else "?"
         q = next(iter(embedder.query_embed([question]))).astype(np.float32)
         sims = mat @ q
         order = np.argsort(-sims)[: args.k]
         if expected.strip() == "-":
-            neg.append((question, float(sims[order[0]])))
+            neg.append((question, float(sims[order[0]]), source))
             continue
         wanted = [w.strip() for w in expected.split(",")]
         rank = next((i + 1 for i, idx in enumerate(order)
@@ -576,32 +578,45 @@ def cmd_eval(args) -> None:
             passage = next((i + 1 for i, idx in enumerate(order)
                             if any(w in rows[idx][3] for w in wanted)
                             and phrase in rows[idx][1].lower()), None)
-        pos.append((question, rank, passage, phrase, float(sims[order[0]])))
+        pos.append((question, rank, passage, phrase, float(sims[order[0]]), source))
 
-    print(f"{len(pos)} answerable questions, top-{args.k} chunks searched\n")
-    for q, rank, passage, phrase, best in pos:
-        mark = f"rank {rank}" if rank else "MISS"
-        pm = ""
-        if phrase:
-            pm = f"passage {passage}" if passage else "passage MISS"
-        print(f"  {mark:<10} {pm:<12} (top {best:.3f})  {q}")
-    hits = [r for _, r, _, _, _ in pos]
-    phrased = [p for _, _, p, phrase, _ in pos if phrase]
-    print(f"\nhit@1 {(sum(1 for r in hits if r == 1) / len(hits)):.0%}   "
-          f"file hit@{args.k} {(sum(1 for r in hits if r) / len(hits)):.0%}   "
-          f"MRR {sum(1 / r for r in hits if r) / len(hits):.3f}")
-    if phrased:
-        got = sum(1 for p in phrased if p)
-        print(f"passage@{args.k} {got / len(phrased):.0%}  "
-              f"({got}/{len(phrased)} questions where the top-{args.k} contained "
-              f"the expected phrase)")
+    if args.quiet:
+        pass
+    else:
+        print(f"{len(pos)} answerable questions, top-{args.k} chunks searched\n")
+        for q, rank, passage, phrase, best, _src in pos:
+            mark = f"rank {rank}" if rank else "MISS"
+            pm = ""
+            if phrase:
+                pm = f"passage {passage}" if passage else "passage MISS"
+            print(f"  {mark:<10} {pm:<12} (top {best:.3f})  {q}")
+
+    def summary(rows_pos, label):
+        hits = [r for _, r, _, _, _, _ in rows_pos]
+        phrased = [p for _, _, p, phrase, _, _ in rows_pos if phrase]
+        if not hits:
+            return
+        line = (f"{label:<8} n={len(hits):<3} hit@1 "
+                f"{sum(1 for r in hits if r == 1) / len(hits):4.0%}  "
+                f"file@{args.k} {sum(1 for r in hits if r) / len(hits):4.0%}  "
+                f"MRR {sum(1 / r for r in hits if r) / len(hits):.3f}")
+        if phrased:
+            line += (f"  passage@{args.k} "
+                     f"{sum(1 for p in phrased if p) / len(phrased):4.0%}")
+        print(line)
+
+    print()
+    summary(pos, "all")
+    for src in sorted({s for *_, s in pos}):
+        summary([r for r in pos if r[-1] == src], src)
 
     if neg:
-        print(f"\nnegative controls (must score low):")
-        for q, best in neg:
-            print(f"  top score {best:.3f}  {q}")
-        print(f"  mean {np.mean([b for _, b in neg]):.3f}  "
-              f"vs positives {np.mean([b for _, _, _, _, b in pos]):.3f}")
+        print("\ncontrols (must score low — above the gate is a false accept):")
+        for q, best, src in neg:
+            print(f"  top score {best:.3f}  [{src}]  {q}")
+        print(f"  mean {np.mean([b for _, b, _ in neg]):.3f}  "
+              f"max {max(b for _, b, _ in neg):.3f}  "
+              f"vs positives mean {np.mean([b for *_, b, _ in pos]):.3f}")
 
 
 def log_query(args, sources, top_score, *, refused, answer, seconds,
@@ -719,7 +734,7 @@ def main() -> None:
     p = sub.add_parser("ask")
     p.add_argument("question")
     p.add_argument("-k", type=int, default=3)
-    p.add_argument("--min-score", type=float, default=0.65,
+    p.add_argument("--min-score", type=float, default=0.67,
                    help="below this best-match score, refuse instead of asking the model")
     p.add_argument("--json", action="store_true",
                    help="emit one JSON object; exit 3 when refused")
@@ -730,8 +745,9 @@ def main() -> None:
     p.set_defaults(func=cmd_ask)
 
     p = sub.add_parser("eval")
-    p.add_argument("--file", default=str(Path(__file__).with_name("eval.tsv")))
+    p.add_argument("--file", default=str(Path(__file__).with_name("eval_all.tsv")))
     p.add_argument("-k", type=int, default=4)
+    p.add_argument("--quiet", action="store_true", help="summary only")
     p.set_defaults(func=cmd_eval)
 
     sub.add_parser("stats").set_defaults(func=cmd_stats)

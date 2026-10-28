@@ -1,0 +1,39 @@
+# Canonical evaluation set. Columns: question | expected file(s) or '-' | phrase | source
+# source: tuned  = written with the passages already read (optimistic)
+#         blind  = written from file titles only (realistic)
+#         user   = the user's own questions
+# '-' in column 2 marks a control: the correct behaviour is to refuse.
+Which database API finally worked after three failed guesses?	AUDIT.md	fetchnumpy	tuned
+Which CPU thread count generates tokens fastest on this laptop?	voice-loop/LOCAL-LLM.md	2 threads	tuned
+What did the 820m check warn about regarding SSH?	AUDIT.md,NEXT-SESSION.md	820m	tuned
+What happened when old roster entries were pruned by date?	NEXT-SESSION.md,security-audit	eviction	tuned
+Which edits merged a function signature into its body?	AUDIT.md	oldString	tuned
+How long does the local voice assistant take from wake word to a spoken reply?	voice-loop/LOCAL-LLM.md,NEXT-SESSION.md	90 s	tuned
+What does the outbound media guard protect against?	AUDIT.md	validate_media_delivery_path	tuned
+What is the melting point of tungsten?	-		tuned
+Who won the 2018 World Cup?	-		tuned
+What is the capital of Mongolia?	-		tuned
+What data sources feed the gods-eye-view dashboard?	-		tuned
+What do I need to bring the fake wifi hotspot back up?	decoy-ap/README.md	hostapd	blind
+What does the backup setup actually run on?	herm-backup/README.md	restic	blind
+What is going on with Samsung discounts in the UAE?	SAMSUNG-UAE-ANALYSIS.md	discount	blind
+How bad were the things the security audit found?	security-audit/herm-bot/run-1/REPORT.md	severity	blind
+What still needs double-checking from the audit?	security-audit/herm-bot/run-1/NEEDS-VALIDATION.md	validate	blind
+What is the charting stack running on?	data-viz/README.md	duckdb	blind
+How do I get the Telegram bot installed?	telegram-opencode-bot/INSTALL.md	npm	blind
+How do I talk to the phone over the cable?	android-docker/README.md	adb	blind
+What is the monthly cost of the VPS?	-		blind
+Which coffee shop do I usually work from?	-		blind
+How many people work in the Dubai office?	-		blind
+How can we create a PBI report from raw data, a summary, and an Excel dashboard?	-		user
+Does coffee bad for health?	-		user
+Does the local LLM leak data?	voice-loop/LOCAL-LLM.md	nothing leaves the machine	user
+Why didn't Mohamed Salah win the Ballon d'Or?	-		user
+What jobs will be available for humans after AI takes over many technology jobs?	-		user
+How do I build an AI model on a personal PC?	-		user
+How can I improve my memory?	-		user
+How can we get the best use of our PC resources?	voice-loop/LOCAL-LLM.md	2 threads beat 4	user
+Why is the wake word still not working properly?	NEXT-SESSION.md	held-out	user
+How can we find the best Python library for data analysis work?	-		user
+Can we modify the system kernel to improve it and fix the bugs?	NEXT-SESSION.md	linux-lts	user
+Does Omarchy have all the tools that Kali has?	-		user

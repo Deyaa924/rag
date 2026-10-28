@@ -84,19 +84,21 @@ numbers with no topical words; the heading carries the topic. 62% -> 75% hit@1
 in an isolated A/B (`experiment.py`). The prefix is embedded but not shown to
 the model, to keep the prompt small.
 
-**Abstention gate (`--min-score`, default 0.65).** It stops questions that are
-clearly unrelated to the corpus. **It does not stop questions that are
-on-topic but unanswered** — that was measured, not assumed. Four adjacent
-questions (Telegram user count, llama-server's port, the voice loop's default
-model, Samsung gross margin) all scored 0.717–0.781, all passed the gate, and
-the model answered three of them by substituting a nearby fact: "started in 2.0
-seconds" for a port number, "the `base` model" for an LLM name. A stricter
-prompt with a `NOT IN NOTES` escape rule only moved the failure around (4/7
-correct, including one false refusal of an answerable question).
+**Abstention gate (`--min-score`, default 0.67).** Derived from all 34 pooled
+questions rather than 7: sweeping 0.55–0.75 puts the least-wrong cut at **0.67 —
+2 false refusals, 1 false accept** (0.65 gives 1 and 3). There is no clean
+separation: the lowest answerable question scores 0.615 while the highest
+control scores 0.681, so every threshold is wrong somewhere. `threshold.py`
+prints the whole curve.
 
-Measured scores: in-corpus answers ≥ 0.695, clearly-unrelated ≤ 0.552, a
-question about a folder that is not indexed 0.661 — that last one is above the
-gate. **The gate is a coarse filter, not an answerability check.**
+The gate is worth keeping because **the model alone refuses only 4 of 8 controls**
+tested with it disabled: tungsten, the World Cup and the VPS cost were refused,
+while "capital of Mongolia" returned *"The model correctly identified
+'Ulaanbaatar'…"* and "does Omarchy have Kali's tools" was invented from an
+unrelated sandbox note. Gate and model together catch more than either alone.
+
+Use `--min-score 0.69` to never see an invented answer, at the cost of 3 of 19
+answerable questions being refused.
 
 Two attempts to check grounding without a stronger model, both measured and
 both rejected:
