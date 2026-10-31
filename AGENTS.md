@@ -1,0 +1,98 @@
+# rag — characteristics
+
+Project instructions. Loaded when working in this directory. Global rules live
+in `~/.config/opencode/AGENTS.md`, workspace rules in `~/Work/AGENTS.md`; this
+file is what rag *is*.
+
+## What it is
+
+Local retrieval-augmented answers over `~/Work`, small enough to read in one
+sitting. No cloud, no vector database, no torch: fastembed's `bge-small-en-v1.5`
+(33 MB ONNX) on CPU, vectors as raw float32 blobs in sqlite, answers from
+`llama-server`. The README carries the pipeline diagram and the measured scores;
+this file carries the traps.
+
+## Where it runs
+
+The command line, from this directory, inside `.venv`. There is no service.
+
+- Corpus root: `/home/de/Work` (hard-coded `ROOT`; `--root` and `--db` override)
+- Index: `rag.db` (regenerable — delete and re-run `index --rebuild`)
+- Query log: `queries.jsonl` (**not** regenerable — it is the training set)
+- Model default: `Qwen2.5-3B-Instruct-Q4_K_M.gguf`, overridable with `RAG_LLM`
+- Env is **not** read from a `.env`: export the variables, or use `--` flags
+
+## Surface
+
+```sh
+.venv/bin/python rag.py index [--rebuild]      # incremental unless --rebuild
+.venv/bin/python rag.py stats
+.venv/bin/python rag.py search "question"      # chunks + scores, no model
+.venv/bin/python rag.py ask "question"         # gate -> llama-server -> answer
+.venv/bin/python rag.py ask --json "question"   # one JSON object; exit 3 on refusal
+.venv/bin/python rag.py ask --quote "question"  # extractive, never generates
+.venv/bin/python rag.py eval [--file ...]      # retrieval scorecard
+.venv/bin/python rag.py review | label N good|bad
+```
+
+`ask` exits **3** when the gate refuses. That exit code is the contract the voice
+loop uses to fall back to OpenCode — do not turn it into exit 1.
+
+## Invariants — do not regress these
+
+1. **The abstention gate is a measured number, not a taste.** Default
+   `--min-score 0.67`; the comment in `rag.py` records the measurement that
+   produced it: in-corpus answers ≥0.695, junk ≤0.541, a question about an
+   unindexed folder 0.630. Re-measure whenever the corpus or the embedding model
+   changes.
+2. **Neither model reliably obeys "answer only from the excerpts".** The 1.5B
+   substituted a fact on 3 of 4 adjacent-but-unanswered questions; the 3B refused
+   those while answering all 3 answerable ones. Swapping the default model without
+   re-running `eval` + the adjacent-questions check is how invented answers come
+   back.
+3. **Chunks are packed from whole paragraphs, never mid-sentence.** A split
+   sentence is the most common cause of "RAG ignored my file".
+4. **Negative rows are controls.** In `eval_all.tsv`, 15 of 34 rows answer `-` and
+   must score below the gate. A negative above the gate is a false accept, not a
+   rounding error.
+5. **`queries.jsonl` is append-only and valuable; `rag.db` is disposable.** Every
+   `ask` logs one line, refusals included — those are the most useful rows.
+6. **One `llama-server` at a time** (flock, ~1.7 GB). Concurrent `ask` calls queue
+   by design on an 8 GB machine; the queue is not a bug to remove.
+7. **`eval_all.tsv` is the canonical evaluation set** — 34 questions, 19 positive
+   and 15 negative, columns *question · expected file · phrase · source*. The
+   `source` column matters: `tuned` was written with the passages already read
+   (optimistic), `blind` from titles only (realistic). Never quote a blended score
+   as if the sets were equally hard.
+
+## Verify before saying it works
+
+```sh
+.venv/bin/python rag.py stats
+.venv/bin/python rag.py eval --file eval_all.tsv
+.venv/bin/python rag.py ask "how does the media guard work"; echo "exit=$?"   # expect 0
+.venv/bin/python rag.py ask "what is the capital of Mongolia"; echo "exit=$?"  # expect 3
+```
+
+The second `ask` is the control: a question outside the corpus must be **refused
+with exit 3**, and `eval` prints a `controls (must score low …)` block whose
+values must sit below the gate. A suite that only shows the happy path proves
+nothing here.
+
+## Known residuals
+
+- `passage@4` is not measured on every corpus; the README marks those cells
+  "not measured" rather than guessing.
+- Gate scores are corpus-specific and were derived on `~/Work`; a different
+  `--root` inherits a threshold that was never measured for it.
+- No `.env` loading — a stale exported `RAG_LLM`/`RAG_CTX` in a shell silently
+  changes behaviour.
+- `experiment.py` caches vectors in `exp_vecs.npz`; a stale cache re-embeds
+  nothing and quietly compares old vectors.
+
+## Secrets & dangerous operations
+
+- None of its own. It indexes whatever is under the root, including repositories
+  containing `.env` files; `SKIP_NAME_HINTS` excludes `.env`, `id_rsa`,
+  `secret`/`credential`/`password`-shaped names — keep that filter when changing
+  the walker, or the index starts carrying tokens into prompts.
