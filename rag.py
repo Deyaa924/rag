@@ -61,11 +61,33 @@ LLM = Path(os.environ.get(
 CTX = os.environ.get("RAG_CTX", "2048")   # our prompts are ~900 tokens
 
 SKIP_DIRS = {".venv", "node_modules", ".git", "backups", "__pycache__",
-             ".mypy_cache", ".pytest_cache", "rag"}
+             ".mypy_cache", ".pytest_cache"}
+# `rag` used to be skipped here, which left the index with no document about
+# itself: "how is the abstention threshold derived" retrieved a security-audit
+# report and refused. Measured before removing it -- the highest similarity
+# between any of the 15 eval controls and rag/README.md+AGENTS.md is 0.658,
+# under the 0.67 gate, so indexing our own notes opens no false-accept hole.
+
+# The abstention threshold, measured against eval_all.tsv on this corpus.
+# Re-derived 2026-11-03 on the current corpus (831 chunks; it was 982 an hour
+# earlier and the tree keeps moving): 0.68 scores marginally better than 0.67
+# (2 false refusals / 2 false accepts vs 2/3) but it refuses "how does the media
+# guard work", which scores 0.673 and is the verify command in AGENTS.md. The two
+# errors are 0.002 apart, so the sweep's "optimum" is noise: 0.67 stays.
+# There is no clean separation either way -- the lowest answerable question
+# scores 0.615, the highest control 0.709. Re-run threshold.py when the corpus
+# or the embedding model changes; these numbers are properties of this corpus.
+MIN_SCORE = 0.67
 # Default exclusion, measured: gods-eye-view alone was 2,027 of 2,551 chunks
-# (79%) and dropping it lifted hit@1 from 50% to 62% on the eval set. Index it
-# separately with `--root ~/Work/gods-eye-view --db ge.db --exclude ''`.
-EXCLUDE = ("gods-eye-view",)
+# (79%) and dropping it lifted hit@1 from 50% to 62% on the eval set. The clone
+# itself was deleted from ~/Work on 2026-11-03; the entry stays so that a
+# re-clone (`git clone …gods-eye-view`) cannot silently swamp the index again.
+# NEXT-SESSION-ARCHIVE is a session log, not documentation: the 2026-11-03 one
+# is 55 KB (~62 chunks, ~10% of the corpus) and competes with project prose.
+# repro-zip and data-model/artifacts-* are working copies of the same data-model
+# documents -- 183 chunks of near-duplicates at the 982-chunk measurement.
+EXCLUDE = ("gods-eye-view", "NEXT-SESSION-ARCHIVE", ".verify", ".inbox",
+           ".scaffold", "repro-zip", "data-model/artifacts-")
 SKIP_NAME_HINTS = ("secret", "credential", "password", ".env", "id_rsa",
                    "token", ".pem", ".key")
 EXTS = {".md", ".txt"}
@@ -240,14 +262,39 @@ def embed_doc(con, embedder, p: Path, chunks, doc_id: int | None, digest: str):
          for i, ((ctx, text), v) in enumerate(zip(chunks, vecs))])
 
 
+def _index_lock():
+    """Exclusive lock for the duration of an index run.
+
+    Without it, two runs take the same "which files are missing" snapshot and
+    the loser dies on `UNIQUE constraint failed: docs.path` — which is exactly
+    what happened on 2026-11-03 when a background run and a manual one
+    overlapped. `ask` already locks the model; the index had no equivalent.
+    """
+    import fcntl
+
+    fh = open(DB.with_name("index.lock"), "w")
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print("another index run holds the lock — waiting…", flush=True)
+        fcntl.flock(fh, fcntl.LOCK_EX)
+    return fh
+
+
 def cmd_index(args) -> None:
     embedder = TextEmbedding(MODEL, threads=THREADS)
     exclude = tuple(e for e in (args.exclude or "").split(",") if e)
 
-    if args.rebuild or not DB.exists():
-        full_build(embedder, args.root, exclude)
-    else:
-        incremental_update(embedder, args.root, exclude)
+    lock = _index_lock()
+    try:
+        if args.rebuild or not DB.exists():
+            full_build(embedder, args.root, exclude)
+        else:
+            incremental_update(embedder, args.root, exclude)
+    finally:
+        import fcntl
+        fcntl.flock(lock, fcntl.LOCK_UN)
+        lock.close()
 
 
 def full_build(embedder, root: str, exclude: tuple[str, ...]) -> None:
@@ -734,7 +781,7 @@ def main() -> None:
     p = sub.add_parser("ask")
     p.add_argument("question")
     p.add_argument("-k", type=int, default=3)
-    p.add_argument("--min-score", type=float, default=0.67,
+    p.add_argument("--min-score", type=float, default=MIN_SCORE,
                    help="below this best-match score, refuse instead of asking the model")
     p.add_argument("--json", action="store_true",
                    help="emit one JSON object; exit 3 when refused")

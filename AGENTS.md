@@ -42,9 +42,13 @@ loop uses to fall back to OpenCode — do not turn it into exit 1.
 
 1. **The abstention gate is a measured number, not a taste.** Default
    `--min-score 0.67`; the comment in `rag.py` records the measurement that
-   produced it: in-corpus answers ≥0.695, junk ≤0.541, a question about an
-   unindexed folder 0.630. Re-measure whenever the corpus or the embedding model
-   changes.
+   produced it: re-derived 2026-11-03 on the current corpus (831 chunks), the
+   lowest answerable question scores 0.615 and the highest control 0.709, so the
+   two overlap and
+   no cut is clean. 0.68 scores marginally better on the sweep (2 false
+   refusals / 2 false accepts vs 2/3) but it refuses "how does the media guard
+   work" at 0.673 — the verify command below — so 0.67 stays. Re-measure
+   whenever the corpus or the embedding model changes.
 2. **Neither model reliably obeys "answer only from the excerpts".** The 1.5B
    substituted a fact on 3 of 4 adjacent-but-unanswered questions; the 3B refused
    those while answering all 3 answerable ones. Swapping the default model without

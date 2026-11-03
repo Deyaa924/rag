@@ -43,8 +43,9 @@ for t in np.arange(0.55, 0.76, 0.01):
 
 t, total, fr, fa = best_row
 print(f"\nbest separation at {t:.2f}: {fr} false refusals, {fa} false accepts")
-print(f"current default is 0.65: "
-      f"{int((pos < 0.65).sum())} false refusals, {int((neg >= 0.65).sum())} false accepts")
+print(f"current default is {rag.MIN_SCORE}: "
+      f"{int((pos < rag.MIN_SCORE).sum())} false refusals, "
+      f"{int((neg >= rag.MIN_SCORE).sum())} false accepts")
 print("\noverlap is " + ("NONE — a clean threshold exists"
                          if pos.min() > neg.max() else
                          f"REAL: the lowest answerable ({pos.min():.3f}) is below the "

@@ -14,3 +14,4 @@ queries.tmp
 exp_vecs.npz
 index.log
 llama.lock
+index.lock

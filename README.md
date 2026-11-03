@@ -37,7 +37,7 @@ Retrieval, `eval.tsv` (7 answerable questions + 4 controls), top-4 chunks:
 | corpus | chunks | hit@1 | file hit@4 | MRR | passage@4 |
 | --- | --- | --- | --- | --- | --- |
 | all of `~/Work` | 2,551 | 50% | 75% | 0.573 | not measured |
-| minus `gods-eye-view` | 524 | 62% | 75% | 0.688 | not measured |
+| minus `gods-eye-view` (clone removed 2026-11-03) | 524 | 62% | 75% | 0.688 | not measured |
 | minus that repo + heading prefixes | 559 | 86% | 86% | 0.857 | not measured |
 | final (heading prefixes + 900-char cap) | **598** | **86%** | **86%** | **0.857** | **71%** |
 | **blind set, documents never read** | 604 | **38%** | **62%** | **0.469** | **38%** |
@@ -84,12 +84,13 @@ numbers with no topical words; the heading carries the topic. 62% -> 75% hit@1
 in an isolated A/B (`experiment.py`). The prefix is embedded but not shown to
 the model, to keep the prompt small.
 
-**Abstention gate (`--min-score`, default 0.67).** Derived from all 34 pooled
-questions rather than 7: sweeping 0.55–0.75 puts the least-wrong cut at **0.67 —
-2 false refusals, 1 false accept** (0.65 gives 1 and 3). There is no clean
-separation: the lowest answerable question scores 0.615 while the highest
-control scores 0.681, so every threshold is wrong somewhere. `threshold.py`
-prints the whole curve.
+**Abstention gate (`--min-score`, default 0.67).** Re-derived 2026-11-03 on the
+current corpus (831 chunks): the lowest answerable question scores **0.615**, the
+highest control **0.709**, so the two overlap and no cut is clean. At 0.67 the
+sweep costs 2 false refusals and 3 false accepts; at 0.68 it is 2 and 2 — but
+0.68 also refuses "how does the media guard work" (0.673), which is the verify
+command in `AGENTS.md`. The two errors are 0.002 apart, so that "improvement" is
+noise and 0.67 stays. `threshold.py` prints the whole curve.
 
 The gate is worth keeping because **the model alone refuses only 4 of 8 controls**
 tested with it disabled: tungsten, the World Cup and the VPS cost were refused,
