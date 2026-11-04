@@ -25,6 +25,14 @@ How do I talk to the phone over the cable?	android-docker/README.md	adb	blind
 What is the monthly cost of the VPS?	-		blind
 Which coffee shop do I usually work from?	-		blind
 How many people work in the Dubai office?	-		blind
+What is the status board for?	status-board/README.md	user systemd units	blind
+How do I run Android in Docker?	android-docker/README.md	emulator	blind
+What is the EVE project about?	docs/EVE-PROJECT.md	Home Assistant	blind
+What does the data model project cover?	data-model/README.md	Samsung_Sales_Dashboard	blind
+What does the agent voice project do?	agent-voice/README.md	speech in both directions	blind
+How is the herm bot architected?	security-audit/herm-bot/run-1/architecture.md	protected resources	blind
+Which projects are on this machine?	PROJECTS.md	one line per project	blind
+What are this machine's specifications?	docs/system-info.txt	i7-4550U	blind
 How can we create a PBI report from raw data, a summary, and an Excel dashboard?	-		user
 Does coffee bad for health?	-		user
 Does the local LLM leak data?	voice-loop/LOCAL-LLM.md	nothing leaves the machine	user
@@ -37,3 +45,5 @@ Why is the wake word still not working properly?	NEXT-SESSION.md	held-out	user
 How can we find the best Python library for data analysis work?	-		user
 Can we modify the system kernel to improve it and fix the bugs?	NEXT-SESSION.md	linux-lts	user
 Does Omarchy have all the tools that Kali has?	-		user
+how does the wake word get detected	voice-loop/README.md	listens for the wake word	user
+how does the media guard work	AUDIT.md	validate_media_delivery_path	user

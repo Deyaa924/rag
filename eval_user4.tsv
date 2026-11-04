@@ -1,0 +1,10 @@
+# User-written questions, fourth batch (2). Both were asked by voice and logged
+# in queries.jsonl, so they are the user's own phrasing rather than mine.
+#
+# "how does the media guard work" scored 0.672 against the 0.67 gate -- it is
+# kept because it sits on the boundary, not because it is easy. It duplicates
+# the meaning of an earlier row, deliberately: phrasing moves the score.
+#
+# column 1 question | column 2 expected file | column 3 phrase the passage must contain | column 4 source
+how does the wake word get detected	voice-loop/README.md	listens for the wake word	user
+how does the media guard work	AUDIT.md	validate_media_delivery_path	user

@@ -84,13 +84,15 @@ numbers with no topical words; the heading carries the topic. 62% -> 75% hit@1
 in an isolated A/B (`experiment.py`). The prefix is embedded but not shown to
 the model, to keep the prompt small.
 
-**Abstention gate (`--min-score`, default 0.67).** Re-derived 2026-11-03 on the
-current corpus (831 chunks): the lowest answerable question scores **0.615**, the
-highest control **0.709**, so the two overlap and no cut is clean. At 0.67 the
-sweep costs 2 false refusals and 3 false accepts; at 0.68 it is 2 and 2 — but
-0.68 also refuses "how does the media guard work" (0.673), which is the verify
-command in `AGENTS.md`. The two errors are 0.002 apart, so that "improvement" is
-noise and 0.67 stays. `threshold.py` prints the whole curve.
+**Abstention gate (`--min-score`, default 0.67).** Re-derived 2026-11-04 on the
+enlarged set (29 answerable, 15 controls, 831 chunks): the lowest answerable
+question scores **0.615**, the highest control **0.709**, so the two overlap and
+no cut is clean. At 0.67 the sweep costs 3 false refusals and 3 false accepts;
+0.62 gives 1 and 4, 0.61 gives 0 and 5. Two of the three refusals had the
+**right file ranked first** (EVE 0.624, PC resources 0.615), so it is the gate
+refusing them, not retrieval. 0.67 stays: every step down trades one error for
+another rather than removing any, and false accepts are the ones that reach the
+model. `threshold.py` prints the whole curve.
 
 The gate is worth keeping because **the model alone refuses only 4 of 8 controls**
 tested with it disabled: tungsten, the World Cup and the VPS cost were refused,
@@ -134,13 +136,16 @@ chunk wins; the filter drops rows; the speaker hears the prose that remains.
 
 ## Known limitations
 
-- Passage selection is the weak spot: passage@4 71% vs file hit@4 86%. A
-  cross-encoder re-ranker was measured and **not adopted**: at the top-3 depth
-  `ask` actually uses, it changed nothing (5/7 before and after), it cost
-  +2.4 s per query, and it pushed one question from rank 7 to 20. A second
-  model (`jina-reranker-turbo`) dropped passage@1 to 43%. With 7 eval
-  questions, one question = 14 points, so neither result is trustworthy —
-  `rerank_test.py` is kept so a larger set can decide it later.
+- Passage selection is the weak spot: passage@4 52% vs file@4 83% on the current
+  29-question set. A cross-encoder re-ranker was measured twice and **not
+  adopted**. On the 19-question set at top-12 it looked like a win (passage@4
+  42% -> 53%, hit@1 63% -> 68%); on the enlarged 29-question set the same
+  configuration gave hit@1 59% -> 62%, file@4 83% -> **76%**, passage@4 52% ->
+  52%. Re-ranking cost 7.9 s/query. It is kept as opt-in `--rerank`
+  (`RAG_RERANK_MODEL` overrides the model) so a bigger set can settle it later,
+  and off by default because the enlarged set says it does not help. The first
+  rejection (7 questions, top-3) was under-powered; this one is not the same
+  result — it is a null result on twice the questions.
 - **False refusals are the dangerous failure.** Measured: "does the local LLM leak
   data" retrieved `LOCAL-LLM.md` at rank 1 but the answering sentence at rank 9,
   so the model was handed unrelated excerpts and correctly said the notes don't

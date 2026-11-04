@@ -1,0 +1,22 @@
+# Assistant-written batch 3. Written BLIND: the questions were phrased from file
+# titles only (status-board, android-docker, EVE-PROJECT, data-model, agent-voice,
+# architecture, PROJECTS, system-info), before any target passage was opened.
+# Phrases were then checked with grep -i against the target file; the two that
+# did not match were corrected to text that does exist, and nothing else about
+# the questions was changed to fit.
+#
+# Deliberately avoided: verify-zip2/README.md, whose opening is a truncated copy
+# of data-model/README.md (34 KB vs 45 KB, same first lines, 59 vs 81 chunks).
+# A question aimed at either would be scored against a near-duplicate, so it
+# would measure the duplicate problem, not retrieval.
+#
+# n=8: one question is 12.5 points. Read small differences as noise.
+# column 1 question | column 2 expected file | column 3 phrase the passage must contain | column 4 source
+What is the status board for?	status-board/README.md	user systemd units	blind
+How do I run Android in Docker?	android-docker/README.md	emulator	blind
+What is the EVE project about?	docs/EVE-PROJECT.md	Home Assistant	blind
+What does the data model project cover?	data-model/README.md	Samsung_Sales_Dashboard	blind
+What does the agent voice project do?	agent-voice/README.md	speech in both directions	blind
+How is the herm bot architected?	security-audit/herm-bot/run-1/architecture.md	protected resources	blind
+Which projects are on this machine?	PROJECTS.md	one line per project	blind
+What are this machine's specifications?	docs/system-info.txt	i7-4550U	blind

@@ -60,6 +60,19 @@ LLM = Path(os.environ.get(
     Path.home() / ".local/share/llm-models/Qwen2.5-3B-Instruct-Q4_K_M.gguf"))
 CTX = os.environ.get("RAG_CTX", "2048")   # our prompts are ~900 tokens
 
+# Optional cross-encoder re-ranking. Off by default and measured twice:
+#  - 19-question set, top-12 candidates, heading context included: passage@4
+#    42% -> 53%, hit@1 63% -> 68%. Leaving the heading out dropped it to 47%,
+#    so headings are part of the deal.
+#  - 29-question set (after the blind batch was doubled): hit@1 59% -> 62%,
+#    file@4 83% -> 76%, passage@4 52% -> 52%. The gain did not survive.
+# It costs ~8 s per query on this CPU, the gate runs before it (so refusals stay
+# fast and cannot be turned into answers), and it stays opt-in so a bigger set
+# can settle it later. RAG_RERANK_MODEL overrides the model.
+RERANK_MODEL = os.environ.get("RAG_RERANK_MODEL", "Xenova/ms-marco-MiniLM-L-6-v2")
+RERANK_CANDS = 12     # 12 keeps most of the gain at ~half the cost of 20
+_reranker = None
+
 SKIP_DIRS = {".venv", "node_modules", ".git", "backups", "__pycache__",
              ".mypy_cache", ".pytest_cache"}
 # `rag` used to be skipped here, which left the index with no document about
@@ -69,14 +82,13 @@ SKIP_DIRS = {".venv", "node_modules", ".git", "backups", "__pycache__",
 # under the 0.67 gate, so indexing our own notes opens no false-accept hole.
 
 # The abstention threshold, measured against eval_all.tsv on this corpus.
-# Re-derived 2026-11-03 on the current corpus (831 chunks; it was 982 an hour
-# earlier and the tree keeps moving): 0.68 scores marginally better than 0.67
-# (2 false refusals / 2 false accepts vs 2/3) but it refuses "how does the media
-# guard work", which scores 0.673 and is the verify command in AGENTS.md. The two
-# errors are 0.002 apart, so the sweep's "optimum" is noise: 0.67 stays.
-# There is no clean separation either way -- the lowest answerable question
-# scores 0.615, the highest control 0.709. Re-run threshold.py when the corpus
-# or the embedding model changes; these numbers are properties of this corpus.
+# Re-derived 2026-11-04 on the enlarged set (29 answerable, 15 controls): 0.67
+# costs 3 false refusals and 3 false accepts; 0.62 costs 1 and 4; 0.61 costs 0
+# and 5. Two of the three refusals had the right file ranked first (EVE 0.624,
+# PC resources 0.615), so they are gate refusals, not retrieval misses. The cut
+# stays at 0.67: moving it swaps one error class for the other. There is no
+# clean separation -- lowest answerable 0.615, highest control 0.709. Re-run
+# threshold.py when the corpus, the eval set or the embedding model changes.
 MIN_SCORE = 0.67
 # Default exclusion, measured: gods-eye-view alone was 2,027 of 2,551 chunks
 # (79%) and dropping it lifted hit@1 from 50% to 62% on the eval set. The clone
@@ -410,6 +422,45 @@ def search(question: str, k: int = 4):
     return [(float(sims[i]), rows[i][1], rows[i][3]) for i in best]
 
 
+def get_reranker():
+    global _reranker
+    if _reranker is None:
+        from fastembed.rerank.cross_encoder import TextCrossEncoder
+        _reranker = TextCrossEncoder(RERANK_MODEL, threads=THREADS)
+    return _reranker
+
+
+def search_reranked(question: str, k: int = 4, min_score: float | None = None):
+    """Cosine recall over RERANK_CANDS, then reorder by a cross-encoder.
+
+    Returns (hits, best_cosine) separately on purpose. The gate must judge the
+    best cosine score -- what retrieval actually found -- not the score of
+    whatever survived re-ranking, or demoting the strongest match would turn an
+    answerable question into a refusal.
+
+    `min_score` short-circuits: when retrieval already knows the answer is a
+    refusal, the cross-encoder is never loaded. Most junk questions take that
+    path, so they stay as fast as they are without this flag.
+    """
+    embedder = TextEmbedding(MODEL, threads=THREADS)
+    q = next(iter(embedder.query_embed([question]))).astype(np.float32)
+    con = connect()
+    rows, mat = load_matrix(con)
+    sims = mat @ q
+    cand = np.argsort(-sims)[:RERANK_CANDS]
+    best_cosine = float(sims[cand[0]])
+    plain = [(float(sims[i]), rows[i][1], rows[i][3]) for i in cand[:k]]
+    if min_score is not None and best_cosine < min_score:
+        return plain, best_cosine
+    ctx = dict(con.execute("SELECT id, coalesce(ctx, '') FROM chunks"))
+    # Heading context goes in: without it the model judges a fragment with its
+    # subject removed and passage@4 measures 47% instead of 53%.
+    scores = list(get_reranker().rerank(
+        question, [f"{ctx[rows[i][0]]} {rows[i][1]}" for i in cand]))
+    order = [cand[i] for i in np.argsort(-np.asarray(scores))][:k]
+    return [(float(sims[i]), rows[i][1], rows[i][3]) for i in order], best_cosine
+
+
 def cmd_search(args) -> None:
     t0 = time.time()
     hits = search(args.question, args.k)
@@ -515,8 +566,12 @@ def ask_chat(system: str, user: str, n_predict: int = 220) -> tuple[str, float]:
 
 
 def cmd_ask(args) -> None:
-    hits = search(args.question, args.k)
-    best = hits[0][0]
+    if args.rerank:
+        hits, best = search_reranked(args.question, args.k,
+                                     min_score=args.min_score)
+    else:
+        hits = search(args.question, args.k)
+        best = hits[0][0]
     sources = [{"score": round(s, 4), "path": p} for s, _, p in hits]
 
     # Diagnostics go to stderr so stdout stays usable by a caller (ask.sh).
@@ -787,6 +842,9 @@ def main() -> None:
                    help="emit one JSON object; exit 3 when refused")
     p.add_argument("--quote", action="store_true",
                    help="extractive mode: return the best passage verbatim, no generation")
+    p.add_argument("--rerank", action="store_true",
+                   help="reorder the top candidates with a local cross-encoder "
+                        "(~8 s; better passage selection, gate unchanged)")
     p.add_argument("--no-log", action="store_true",
                    help="do not append this question to queries.jsonl")
     p.set_defaults(func=cmd_ask)
