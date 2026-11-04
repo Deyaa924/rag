@@ -99,7 +99,7 @@ MIN_SCORE = 0.67
 # repro-zip and data-model/artifacts-* are working copies of the same data-model
 # documents -- 183 chunks of near-duplicates at the 982-chunk measurement.
 EXCLUDE = ("gods-eye-view", "NEXT-SESSION-ARCHIVE", ".verify", ".inbox",
-           ".scaffold", "repro-zip", "data-model/artifacts-")
+           ".scaffold", "repro-zip", "data-model/artifacts-", "verify-zip2")
 SKIP_NAME_HINTS = ("secret", "credential", "password", ".env", "id_rsa",
                    "token", ".pem", ".key")
 EXTS = {".md", ".txt"}
