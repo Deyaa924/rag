@@ -137,15 +137,20 @@ chunk wins; the filter drops rows; the speaker hears the prose that remains.
 ## Known limitations
 
 - Passage selection is the weak spot: passage@4 52% vs file@4 83% on the current
-  29-question set. A cross-encoder re-ranker was measured twice and **not
-  adopted**. On the 19-question set at top-12 it looked like a win (passage@4
-  42% -> 53%, hit@1 63% -> 68%); on the enlarged 29-question set the same
-  configuration gave hit@1 59% -> 62%, file@4 83% -> **76%**, passage@4 52% ->
-  52%. Re-ranking cost 7.9 s/query. It is kept as opt-in `--rerank`
-  (`RAG_RERANK_MODEL` overrides the model) so a bigger set can settle it later,
-  and off by default because the enlarged set says it does not help. The first
-  rejection (7 questions, top-3) was under-powered; this one is not the same
-  result — it is a null result on twice the questions.
+  29-question set. For `rag.py`, a cross-encoder re-ranker was measured twice and
+  **not adopted**. On the 19-question set at top-12 it looked like a win
+  (passage@4 42% -> 53%, hit@1 63% -> 68%); on the enlarged 29-question set the
+  same configuration gave hit@1 59% -> 62%, file@4 83% -> **76%**, passage@4
+  52% -> 52%. Re-ranking cost 7.9 s/query. It is kept as opt-in `--rerank` in
+  `rag.py` (`RAG_RERANK_MODEL` overrides the model) so a bigger set can settle
+  it later, and off by default because the enlarged set says it does not help.
+  The first rejection (7 questions, top-3) was under-powered; this one is not
+  the same result — it is a null result on twice the questions.
+- `find-prompt` reached the opposite verdict on a different corpus: over
+  `prompts.db` the cross-encoder moved act-level hit@1 from 5/8 to 6/8, so it is
+  **on by default** there, with `--no-rerank` for the faster path.
+  `eval_rerank.py` reproduces that pair. Different index, different measurement —
+  neither verdict carries over to the other tool.
 - **False refusals are the dangerous failure.** Measured: "does the local LLM leak
   data" retrieved `LOCAL-LLM.md` at rank 1 but the answering sentence at rank 9,
   so the model was handed unrelated excerpts and correctly said the notes don't
