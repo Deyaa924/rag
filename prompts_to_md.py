@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import re
 import sys
 from pathlib import Path
 
@@ -65,6 +66,14 @@ def main(argv: list[str] | None = None) -> int:
     for row in rows:
         act = clean(row.get("act", "")) or "Untitled"
         body = (row.get("prompt") or "").strip()
+        # Prompts carry their own Markdown headings. Left alone, rag.py's
+        # heading-aware chunker splits on them and the chunk's "section" becomes
+        # the inner heading ("Execution Reminders") instead of the prompt name.
+        # Escaping keeps the text readable and invisible to the chunker.
+        body = "\n".join(
+            re.sub(r"^(#+)", lambda m: "\\" + "\\".join(m.group(1)), line)
+            for line in body.splitlines()
+        )
         if not body:
             continue
         section = f"## {act}\n\n{body}\n\n"

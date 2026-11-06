@@ -24,6 +24,7 @@ from pathlib import Path
 RAG = Path.home() / "Work/rag"
 MODEL = "BAAI/bge-small-en-v1.5"
 THREADS = 2
+RERANK_MODEL = "Xenova/ms-marco-MiniLM-L-6-v2"
 SECTION_RE = re.compile(r"Section:\s*([^\n]+)")
 
 
@@ -68,6 +69,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("-k", type=int, default=3, help="how many results (default 3)")
     parser.add_argument("--db", default=None, help="index file (default: auto)")
     parser.add_argument("--full", action="store_true", help="print the whole prompt")
+    parser.add_argument("--rerank", action="store_true",
+                        help="reorder the top 12 by a cross-encoder (slower, usually better)")
     parser.add_argument("--chars", type=int, default=220, help="preview length (default 220)")
     args = parser.parse_args(argv)
 
@@ -97,9 +100,21 @@ def main(argv: list[str] | None = None) -> int:
     query = next(iter(embedder.query_embed([question]))).astype(np.float32)
     matrix = np.vstack([np.frombuffer(row[1], dtype=np.float32) for row in rows])
     scores = matrix @ query
-    # Fetch a wider pool than k: one prompt is several chunks, and the top
-    # k chunks are often the same prompt repeated.
-    best = np.argsort(-scores)[: max(1, args.k) * 8]
+    if args.rerank:
+        # Cross-encoder over the best 12 by cosine, mirroring rag.py's
+        # RERANK_CANDS: cheap enough to keep, and it separates near-duplicates
+        # that the embedding cannot.
+        from fastembed.rerank.cross_encoder import TextCrossEncoder
+        cand = np.argsort(-scores)[:12]
+        reranker = TextCrossEncoder(RERANK_MODEL, threads=THREADS)
+        pairs = [((rows[i][0] or ""), float(scores[i])) for i in cand]
+        order = list(reranker.rerank(question, [t for t, _ in pairs]))
+        ranked = sorted(zip(order, cand), key=lambda pair: -float(pair[0]))
+        best = [int(i) for _, i in ranked]
+    else:
+        # Fetch a wider pool than k: one prompt is several chunks, and the top
+        # k chunks are often the same prompt repeated.
+        best = np.argsort(-scores)[: max(1, args.k) * 8]
 
     # One prompt is often several chunks; show each prompt once, at its best score.
     picked: list[tuple[float, str, str, str]] = []
