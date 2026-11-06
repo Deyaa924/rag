@@ -1,0 +1,12 @@
+# question <TAB> expected-path-fragment(s) <TAB> phrase the winning passage must contain
+# "-" in column 2 marks a control question the index must refuse; column 3 empty there.
+how should I grade student assignments fairly	prompts-02.md	Course Assignment Grader
+prompt for a high-converting SaaS landing page	prompts-01.md	high-converting landing page
+prompt for search engine optimisation advice	prompts-01.md	SEO specialist
+prompt to analyse stock market trends	prompts-01.md	Stock Market Analyst
+build an interactive quiz with HTML5 and CSS3	prompts-01.md	interactive quiz application
+persistent memory assistant across conversations	prompts-08.md	persistent memory assistant
+corporate ID photo from an uploaded image	prompts-01.md	corporate ID photo
+how do I debug a Flutter map SDK issue	prompts-07.md	Flutter engineer
+what is the capital of Mongolia	-	
+how do I pair Bluetooth headphones with the TV	-	

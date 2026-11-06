@@ -1,0 +1,14 @@
+# Pilot eval over 300 prompts (2 shards). Column 2 is "prompts" because the pilot
+# shard numbering differs from the full corpus, so file-level matching is not
+# meaningful here; column 3 carries the real check.
+# question <TAB> expected-path-fragment(s) <TAB> phrase the winning passage must contain
+how should I grade student assignments fairly	prompts	Course Assignment Grader
+prompt for a high-converting SaaS landing page	prompts	high-converting landing page
+prompt for search engine optimisation advice	prompts	SEO specialist
+prompt to analyse stock market trends	prompts	Stock Market Analyst
+build an interactive quiz with HTML5 and CSS3	prompts	interactive quiz application
+persistent memory assistant across conversations	prompts	persistent memory assistant
+corporate ID photo from an uploaded image	prompts	corporate ID photo
+how do I debug a Flutter map SDK issue	prompts	Flutter engineer
+what is the capital of Mongolia	-	
+how do I pair Bluetooth headphones with the TV	-	
