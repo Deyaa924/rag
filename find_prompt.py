@@ -69,8 +69,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("-k", type=int, default=3, help="how many results (default 3)")
     parser.add_argument("--db", default=None, help="index file (default: auto)")
     parser.add_argument("--full", action="store_true", help="print the whole prompt")
-    parser.add_argument("--rerank", action="store_true",
-                        help="reorder the top 12 by a cross-encoder (slower, usually better)")
+    parser.add_argument("--rerank", dest="rerank", action="store_true", default=True,
+                        help="reorder the top 12 by a cross-encoder (default)")
+    parser.add_argument("--no-rerank", dest="rerank", action="store_false",
+                        help="plain cosine order; faster, and rank 1 is less reliable")
     parser.add_argument("--chars", type=int, default=220, help="preview length (default 220)")
     args = parser.parse_args(argv)
 
