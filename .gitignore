@@ -15,3 +15,9 @@ exp_vecs.npz
 index.log
 llama.lock
 index.lock
+
+# The prompts.chat index: 76 MB, regenerable from docs/prompts/md/ with
+# `rag.py --db prompts.db index`. Never commit it — one `git add -A` would
+# put 76 MB into history permanently.
+prompts.db
+prompts.db-*
