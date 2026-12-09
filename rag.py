@@ -82,14 +82,15 @@ SKIP_DIRS = {".venv", "node_modules", ".git", "backups", "__pycache__",
 # under the 0.67 gate, so indexing our own notes opens no false-accept hole.
 
 # The abstention threshold, measured against eval_all.tsv on this corpus.
-# Re-derived 2026-11-04 on the enlarged set (29 answerable, 15 controls): 0.67
-# costs 3 false refusals and 3 false accepts; 0.62 costs 1 and 4; 0.61 costs 0
-# and 5. Two of the three refusals had the right file ranked first (EVE 0.624,
-# PC resources 0.615), so they are gate refusals, not retrieval misses. The cut
-# stays at 0.67: moving it swaps one error class for the other. There is no
-# clean separation -- lowest answerable 0.615, highest control 0.709. Re-run
-# threshold.py when the corpus, the eval set or the embedding model changes.
-MIN_SCORE = 0.67
+# Re-derived 2026-12-09 on the live tree (44 answerable, 19 controls, 5,032
+# chunks): 0.63 costs 1 false refusal and 8 false accepts, and 0.67 costs 3 and
+# 8 -- so 0.63 answers two more questions for no extra false accept, which is
+# not a trade-off. On the 2026-11-04 subset every step traded one error class
+# for the other (0.67 = 3/3, 0.62 = 1/4), which is why 0.67 was kept then; the
+# corpus change broke the tie. Separation is still not clean: lowest answerable
+# 0.624, highest control 0.777. Re-run threshold.py when the corpus, the eval
+# set or the embedding model changes.
+MIN_SCORE = 0.63
 # Default exclusion, measured: gods-eye-view alone was 2,027 of 2,551 chunks
 # (79%) and dropping it lifted hit@1 from 50% to 62% on the eval set. The clone
 # itself was deleted from ~/Work on 2026-11-03; the entry stays so that a

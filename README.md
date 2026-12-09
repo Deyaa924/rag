@@ -32,6 +32,11 @@ Separate index for a different tree:
 
 ## Measured results
 
+**The rows below are the 2026-10/11 tuning runs, each measured on a subset of the
+tree as it was then.** They are kept because they record how the parameters were
+chosen. They are *not* the current accuracy — the corpus has since grown to the
+whole tree, and the real-tree measurement is at the end of this section.
+
 Retrieval, `eval.tsv` (7 answerable questions + 4 controls), top-4 chunks:
 
 | corpus | chunks | hit@1 | file hit@4 | MRR | passage@4 |
@@ -56,6 +61,34 @@ misleading — including every number I quoted before this row existed.
 
 The first row is the instructive one: one third-party app repo was 79% of the
 index and it buried the user's own notes. Chunk count is not corpus quality.
+
+### The real tree, measured 2026-12-09
+
+The index was re-run on what `~/Work` actually contains — excluding the
+third-party clone, the prompt library that has its own `prompts.db`, and scratch.
+This is the first measurement on the corpus the system is used against.
+
+| corpus | docs | chunks | hit@1 | file@4 | MRR | passage@4 |
+| --- | --- | --- | --- | --- | --- | --- |
+| live tree | 214 | 5,032 | **45%** | **70%** | **0.553** | **50%** |
+
+By source: tuned 71%, blind 44%, paraphrase 18%, user 50%, assisted 75%.
+Before the re-index the same questions scored 57% / 80% on a 74-document subset.
+The drop is the honest cost of 3.4× more competitors: more documents about more
+subjects means more confusable neighbours, and the small corpus was flattering.
+
+Three things that were then measured rather than assumed:
+
+- **Cutting the corpus does not fix it.** Ten candidate cuts were masked out of
+  the loaded matrix, so no re-index was needed. Eight made it worse — dropping
+  the 227-chunk `NEXT-SESSION.md` cost 4 points of hit@1, because that file
+  carries real answers. The one improvement, dropping `zero-breach-toolkit`
+  (45% → 52%), is +3 questions on a 44-row set where one question is 2.3
+  points, so it is inside the noise.
+- **Re-ranking is a loss here too.** Cosine + cross-encoder gave 43% hit@1 and
+  41% passage@4 against 45% / 50% for plain cosine, at 2.78 s/query, changing
+  29 of 44 top-1 results for the worse in aggregate.
+- **The gate moved.** Re-derived on this corpus it is 0.63, not 0.67 (see below).
 
 **File-level and passage-level are different questions.** `hit@4` says the right
 document came back; `passage@4` says a chunk containing the expected phrase was
@@ -84,15 +117,15 @@ numbers with no topical words; the heading carries the topic. 62% -> 75% hit@1
 in an isolated A/B (`experiment.py`). The prefix is embedded but not shown to
 the model, to keep the prompt small.
 
-**Abstention gate (`--min-score`, default 0.67).** Re-derived 2026-11-04 on the
-enlarged set (29 answerable, 15 controls, 831 chunks): the lowest answerable
-question scores **0.615**, the highest control **0.709**, so the two overlap and
-no cut is clean. At 0.67 the sweep costs 3 false refusals and 3 false accepts;
-0.62 gives 1 and 4, 0.61 gives 0 and 5. Two of the three refusals had the
-**right file ranked first** (EVE 0.624, PC resources 0.615), so it is the gate
-refusing them, not retrieval. 0.67 stays: every step down trades one error for
-another rather than removing any, and false accepts are the ones that reach the
-model. `threshold.py` prints the whole curve.
+**Abstention gate (`--min-score`, default 0.63).** Re-derived 2026-12-09 on the
+live tree (44 answerable, 19 controls, 5,032 chunks): the lowest answerable
+question scores **0.624**, the highest control **0.777**, so the two overlap and
+no cut is clean. At 0.63 the sweep costs 1 false refusal and 8 false accepts;
+0.67 gives 3 and 8, 0.62 gives 0 and 10. 0.63 is kept because it is **not** a
+trade-off — two more questions answered for the same number of false accepts.
+The 2026-11-04 subset gave 0.67 (3 and 3 against 1 and 4 at 0.62), where every
+step did trade one error class for the other; indexing the real tree broke that
+tie. `threshold.py` prints the whole curve.
 
 The gate is worth keeping because **the model alone refuses only 4 of 8 controls**
 tested with it disabled: tungsten, the World Cup and the VPS cost were refused,
@@ -100,8 +133,9 @@ while "capital of Mongolia" returned *"The model correctly identified
 'Ulaanbaatar'…"* and "does Omarchy have Kali's tools" was invented from an
 unrelated sandbox note. Gate and model together catch more than either alone.
 
-Use `--min-score 0.69` to never see an invented answer, at the cost of 3 of 19
-answerable questions being refused.
+Use `--min-score 0.69` to trade refusals for fewer false accepts: it refuses 4 of
+44 answerable questions and still lets 6 of 19 controls through, so it reduces
+invented answers without eliminating them.
 
 Two attempts to check grounding without a stronger model, both measured and
 both rejected:

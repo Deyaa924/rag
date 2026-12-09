@@ -41,14 +41,15 @@ loop uses to fall back to OpenCode — do not turn it into exit 1.
 ## Invariants — do not regress these
 
 1. **The abstention gate is a measured number, not a taste.** Default
-   `--min-score 0.67`; the comment in `rag.py` records the measurement that
-   produced it: re-derived 2026-11-04 on the enlarged set (29 answerable, 15
-   controls), the lowest answerable question scores 0.615 and the highest control
-   0.709, so the two overlap and no cut is clean: 0.67 costs 3 false refusals and
-   3 false accepts, 0.62 costs 1 and 4, 0.61 costs 0 and 5. Two of the three
-   refusals had the right file ranked first, so the gate refuses them, not
-   retrieval. Re-measure whenever the corpus, the eval set or the embedding
-   model changes.
+   `--min-score 0.63`; the comment in `rag.py` records the measurement that
+   produced it: re-derived 2026-12-09 on the live tree (44 answerable, 19
+   controls, 5,032 chunks), the lowest answerable question scores 0.624 and the
+   highest control 0.777, so the two overlap and no cut is clean: 0.63 costs 1
+   false refusal and 8 false accepts, 0.67 costs 3 and 8, 0.62 costs 0 and 10.
+   0.63 beats 0.67 without a trade-off — two more questions answered, the same
+   false accepts. The 2026-11-04 subset gave 0.67 (3/3 versus 1/4 at 0.62),
+   which was a genuine trade; the corpus grew and broke the tie. Re-measure
+   whenever the corpus, the eval set or the embedding model changes.
 2. **Neither model reliably obeys "answer only from the excerpts".** The 1.5B
    substituted a fact on 3 of 4 adjacent-but-unanswered questions; the 3B refused
    those while answering all 3 answerable ones. Swapping the default model without
@@ -63,8 +64,8 @@ loop uses to fall back to OpenCode — do not turn it into exit 1.
    `ask` logs one line, refusals included — those are the most useful rows.
 6. **One `llama-server` at a time** (flock, ~1.7 GB). Concurrent `ask` calls queue
    by design on an 8 GB machine; the queue is not a bug to remove.
-7. **`eval_all.tsv` is the canonical evaluation set** — 34 questions, 19 positive
-   and 15 negative, columns *question · expected file · phrase · source*. The
+7. **`eval_all.tsv` is the canonical evaluation set** — 63 questions, 44 positive
+   and 19 negative, columns *question · expected file · phrase · source*. The
    `source` column matters: `tuned` was written with the passages already read
    (optimistic), `blind` from titles only (realistic). Never quote a blended score
    as if the sets were equally hard.

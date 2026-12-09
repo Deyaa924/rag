@@ -33,6 +33,25 @@ What does the agent voice project do?	agent-voice/README.md	speech in both direc
 How is the herm bot architected?	security-audit/herm-bot/run-1/architecture.md	protected resources	blind
 Which projects are on this machine?	PROJECTS.md	one line per project	blind
 What are this machine's specifications?	docs/system-info.txt	i7-4550U	blind
+What does herm bot monitor?	herm-bot/README.md	CPU temperature	assisted
+What is in the bot source dump?	data/bot-source.txt	GrammY	assisted
+What is the query log used for?	rag/README.md	queries.jsonl	assisted
+Which GPU does this laptop have?	voice-loop/LOCAL-LLM.md	integrated Intel	assisted
+What does the Telegram bot cost per month to run?	-		assisted
+What is the average response time of the bot?	-		assisted
+How many people have used the bot this week?	-		assisted
+How long has the bot been running without a restart?	-		assisted
+how do I get the bot working on Telegram	telegram-opencode-bot/INSTALL.md	set-token	paraphrase
+what backup tool do we use	herm-backup/README.md	restic	paraphrase
+which database did we settle on	AUDIT.md	fetchnumpy	paraphrase
+what's the charting stack	data-viz/README.md	duckdb	paraphrase
+backup tool?	herm-backup/README.md	restic	paraphrase
+chart stack?	data-viz/README.md	duckdb	paraphrase
+wake word broken?	NEXT-SESSION.md	wake word	paraphrase
+what runs the dashboard?	status-board/README.md	systemd	paraphrase
+What did the audit find, and what still needs checking?	security-audit/herm-bot/run-1/REPORT.md,security-audit/herm-bot/run-1/NEEDS-VALIDATION.md	leads	paraphrase
+How do the voice loop and the Telegram bot hand work to each other?	voice-loop/README.md,telegram-opencode-bot/README.md	ask.sh	paraphrase
+does the voice assistant send audio anywhere?	voice-loop/README.md	discarded	paraphrase
 How can we create a PBI report from raw data, a summary, and an Excel dashboard?	-		user
 Does coffee bad for health?	-		user
 Does the local LLM leak data?	voice-loop/LOCAL-LLM.md	nothing leaves the machine	user

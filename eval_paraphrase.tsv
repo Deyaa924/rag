@@ -1,0 +1,20 @@
+# DRAFT for review. Deliberately NOT blind: these paraphrase facts the eval
+# already knows, to measure how far phrasing alone moves the score. They are
+# kept in their own source ("paraphrase") so they can be excluded from the
+# headline number, which would otherwise be flattered by near-duplicates.
+#
+# Two pairs are intentionally the same fact in long and short form (S2/S5,
+# S4/S6) because the voice loop receives both shapes.
+#
+# column 1 question | column 2 expected file(s) | column 3 phrase | column 4 source
+how do I get the bot working on Telegram	telegram-opencode-bot/INSTALL.md	set-token	paraphrase
+what backup tool do we use	herm-backup/README.md	restic	paraphrase
+which database did we settle on	AUDIT.md	fetchnumpy	paraphrase
+what's the charting stack	data-viz/README.md	duckdb	paraphrase
+backup tool?	herm-backup/README.md	restic	paraphrase
+chart stack?	data-viz/README.md	duckdb	paraphrase
+wake word broken?	NEXT-SESSION.md	wake word	paraphrase
+what runs the dashboard?	status-board/README.md	systemd	paraphrase
+What did the audit find, and what still needs checking?	security-audit/herm-bot/run-1/REPORT.md,security-audit/herm-bot/run-1/NEEDS-VALIDATION.md	leads	paraphrase
+How do the voice loop and the Telegram bot hand work to each other?	voice-loop/README.md,telegram-opencode-bot/README.md	ask.sh	paraphrase
+does the voice assistant send audio anywhere?	voice-loop/README.md	discarded	paraphrase

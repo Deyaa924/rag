@@ -10,6 +10,8 @@ SOURCES = [
     ("eval.tsv", "tuned"),
     ("eval_assistant.tsv", "blind"),
     ("eval_assistant3.tsv", "blind"),
+    ("eval_assistant4.tsv", "assisted"),
+    ("eval_paraphrase.tsv", "paraphrase"),
     ("eval_user.tsv", "user"),
     ("eval_user2.tsv", "user"),
     ("eval_user3.tsv", "user"),

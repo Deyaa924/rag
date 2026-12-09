@@ -1,0 +1,23 @@
+# Assistant-written batch 4 (DRAFT for review). Source is `assisted`, not
+# `blind`: file titles and the first lines of herm-bot/README.md and
+# data/bot-source.txt had been read in this session to choose phrases, so these
+# questions are semi-blind at best. Reporting them separately keeps the blind
+# number honest.
+#
+# Near-miss controls: these are the type the eval lacks. Each candidate was
+# probed with ripgrep across ~/Work before being labelled a control --
+# "per month", "monthly cost", "response time", "how many users", "uptime"
+# all return 0 hits in .md/.txt. Two candidates were DROPPED because the fact
+# turned out to exist: the GPU question (LOCAL-LLM.md says "integrated Intel,
+# no CUDA") became row P4 instead of a control, and "which Postgres version"
+# was dropped because Postgres appears in AUDIT.md and data-viz/README.md.
+#
+# column 1 question | column 2 expected file | column 3 phrase | column 4 source
+What does herm bot monitor?	herm-bot/README.md	CPU temperature	blind
+What is in the bot source dump?	data/bot-source.txt	GrammY	blind
+What is the query log used for?	rag/README.md	queries.jsonl	blind
+Which GPU does this laptop have?	voice-loop/LOCAL-LLM.md	integrated Intel	blind
+What does the Telegram bot cost per month to run?	-		blind
+What is the average response time of the bot?	-		blind
+How many people have used the bot this week?	-		blind
+How long has the bot been running without a restart?	-		blind
