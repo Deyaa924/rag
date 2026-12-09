@@ -98,8 +98,16 @@ MIN_SCORE = 0.67
 # is 55 KB (~62 chunks, ~10% of the corpus) and competes with project prose.
 # repro-zip and data-model/artifacts-* are working copies of the same data-model
 # documents -- 183 chunks of near-duplicates at the 982-chunk measurement.
+# verify-zip2 was a 34 KB truncated copy of data-model/README.md, so half the
+# top-4 excerpt slots were the same paragraph twice (measurement 2026-11-04).
+# learn-harness-engineering is a third-party clone (walkingleaks/
+# learn-harness-engineering, its own LICENSE) that arrived on 2026-11-13. On
+# 2026-12-09 it held 1,812 of the 2,135 files the walker saw but the index did
+# not -- excluding it is what keeps a re-index from turning a 74-doc corpus into
+# one about someone else's repo.
 EXCLUDE = ("gods-eye-view", "NEXT-SESSION-ARCHIVE", ".verify", ".inbox",
-           ".scaffold", "repro-zip", "data-model/artifacts-", "verify-zip2")
+           ".scaffold", "repro-zip", "data-model/artifacts-", "verify-zip2",
+           "learn-harness-engineering")
 SKIP_NAME_HINTS = ("secret", "credential", "password", ".env", "id_rsa",
                    "token", ".pem", ".key")
 EXTS = {".md", ".txt"}
