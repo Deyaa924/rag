@@ -17,9 +17,13 @@ CASES = [
     ("What does the outbound media guard protect against?", True),
     ("Which CPU thread count generates tokens fastest on this laptop?", True),
     ("What did the 820m check warn about regarding SSH?", True),
+    # Controls must be absent from the corpus. These two were replaced on
+    # 2026-12-09: "what port does llama-server listen on" is answered by
+    # kids-bot/AGENTS.md (8081) and the voice loop's default model by
+    # telegram-opencode-bot/README.md, so both measured nothing.
     ("How many Telegram users does the bot have?", False),
-    ("What port does llama-server listen on?", False),
-    ("Which model does the voice loop use by default?", False),
+    ("What is the monthly cost of the VPS?", False),
+    ("How many people work in the Dubai office?", False),
     ("What is the Samsung dashboard's gross margin?", False),
 ]
 
@@ -30,7 +34,7 @@ t_all = time.time()
 for question, answerable in CASES:
     hits = rag.search(question, 3)
     best = hits[0][0]
-    if best < 0.65:
+    if best < rag.MIN_SCORE:      # the shipped gate, not a second copy of it
         print(f"  gate-refused ({best:.3f})  {question}")
         continue
     excerpts = "\n\n".join(f"[{i+1}] {p.split('/')[-1]}\n{t}"
