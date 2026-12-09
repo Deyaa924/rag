@@ -6,7 +6,7 @@ torch. Built 2026-10-28; every number below was measured on this machine.
 ```
 index  : files -> filter -> heading-aware chunks -> embed (bge-small) -> sqlite
 search : question -> embed -> cosine top-k -> chunks + scores
-ask    : search -> abstenion gate -> llama-server (Qwen2.5-1.5B) -> answer
+ask    : search -> abstenion gate -> llama-server (Qwen3.5-2B) -> answer
 ```
 
 ## Use
@@ -118,8 +118,9 @@ Cost on this 2-core laptop (no GPU):
 | full index, 5,032 chunks | **1,538 s (26 min)** on 2026-12-09 — a 559-chunk index was 173 s |
 | incremental index, one file changed | 24 s (99 chunks) |
 | embedding + search, one question | ~1.2 s on the 559-chunk corpus; **2.5 s** at 5,032 chunks |
-| answer, 3B model (default), 3 chunks | 50–85 s |
-| answer, 1.5B model (`RAG_LLM=…`), 3 chunks | 24–37 s |
+| answer, Qwen3.5-2B (default), 3 chunks | **49 s** (7-case protocol), 46 s over the 19 controls |
+| answer, Qwen2.5-3B (`RAG_LLM=…`), 3 chunks | 76 s (7-case), 96 s over the controls |
+| answer, Qwen2.5-1.5B (`RAG_LLM=…`), 3 chunks | 30 s (7-case), 42 s over the controls |
 | extractive answer (`--quote`) | under 1 s |
 
 Index cost scales with corpus size, not with the number of changed files: the

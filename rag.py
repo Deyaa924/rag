@@ -61,12 +61,15 @@ THREADS = 2                         # measured: 3.82 ch/s vs 3.10 at the default
                                     # (HT costs more than it pays on 2 cores)
 
 LLAMA = Path.home() / ".local/opt/llamacpp-b11827/llama-b11827/llama-cli"
-# Default is the 3B: measured 0 fabricated answers on 4 adjacent-but-unanswered
-# questions, where the 1.5B substituted a fact 3 times. Costs ~2x latency.
-# Same 7 cases, both models correct on all 3 answerable questions.
+# Default is Qwen3.5-2B, measured 2026-12-09 on the 19 eval controls: it refused
+# 5 of the 8 that clear the gate, against 1 of 8 for the 1.5B and 3 of 8 for the
+# 3B, at 46 s per answer against 42 s and 96 s. It therefore replaces the 3B as
+# the default AND the 1.5B as the fast model -- one model instead of two.
+# RAG_LLM still overrides it; the old 3B comment claimed 0 fabricated answers on
+# 4 questions, which the wider control set does not support.
 LLM = Path(os.environ.get(
     "RAG_LLM",
-    Path.home() / ".local/share/llm-models/Qwen2.5-3B-Instruct-Q4_K_M.gguf"))
+    Path.home() / ".local/share/llm-models/Qwen3.5-2B-Q4_K_M.gguf"))
 CTX = os.environ.get("RAG_CTX", "2048")   # our prompts are ~900 tokens
 
 # Optional cross-encoder re-ranking. Off by default and measured twice:

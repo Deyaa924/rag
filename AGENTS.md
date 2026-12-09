@@ -51,11 +51,14 @@ loop uses to fall back to OpenCode — do not turn it into exit 1.
    stayed at 1 and 8. Re-measure whenever the corpus, the eval set, the model or
    the prefix changes — `threshold.py` must be run against the same query path
    `ask` uses, which is why both call `rag.embed_query`.
-2. **Neither model reliably obeys "answer only from the excerpts".** The 1.5B
-   substituted a fact on 3 of 4 adjacent-but-unanswered questions; the 3B refused
-   those while answering all 3 answerable ones. Swapping the default model without
-   re-running `eval` + the adjacent-questions check is how invented answers come
-   back.
+2. **No model reliably obeys "answer only from the excerpts" — measure refusal
+   behaviour on the controls, not on the prompt.** Measured 2026-12-09 over all
+   19 eval controls, counting only the 8 that clear the gate: Qwen3.5-2B refused
+   **5**, Qwen2.5-3B refused 3, Qwen2.5-1.5B refused 1. The 2B is the default for
+   that reason, and it is also the fastest of the two honest ones (46 s against
+   96 s). Two of `model_ab.py`'s original four controls had to be replaced that
+   day because the corpus had grown to answer them: a control is only a control
+   while the fact is genuinely absent.
 3. **Chunks are packed from whole paragraphs, never mid-sentence.** A split
    sentence is the most common cause of "RAG ignored my file".
 4. **Negative rows are controls.** In `eval_all.tsv`, 19 of 63 rows answer `-` and
