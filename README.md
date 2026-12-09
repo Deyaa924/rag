@@ -101,13 +101,17 @@ Cost on this 2-core laptop (no GPU):
 
 | step | measured |
 | --- | --- |
-| embedding | 3.1–3.8 chunks/s (`threads=2` beats the default 4: 3.82 vs 3.10) |
-| full index, 559 chunks | 173 s |
+| embedding | 3.1–3.8 chunks/s idle (`threads=2` beats the default 4: 3.82 vs 3.10); **2.95/s** on 2026-12-09 with the machine otherwise busy |
+| full index, 5,032 chunks | **1,538 s (26 min)** on 2026-12-09 — a 559-chunk index was 173 s |
 | incremental index, one file changed | 24 s (99 chunks) |
-| embedding + search, one question | ~1.2 s |
+| embedding + search, one question | ~1.2 s on the 559-chunk corpus; **2.5 s** at 5,032 chunks |
 | answer, 3B model (default), 3 chunks | 50–85 s |
 | answer, 1.5B model (`RAG_LLM=…`), 3 chunks | 24–37 s |
 | extractive answer (`--quote`) | under 1 s |
+
+Index cost scales with corpus size, not with the number of changed files: the
+2026-12-09 run embedded 4,537 chunks for 168 new files and took 26 minutes. Budget
+for it, and do not run it while the llama model is loaded.
 
 ## Two design decisions that earned their place
 
