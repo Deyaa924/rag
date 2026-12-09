@@ -100,14 +100,18 @@ MIN_SCORE = 0.67
 # documents -- 183 chunks of near-duplicates at the 982-chunk measurement.
 # verify-zip2 was a 34 KB truncated copy of data-model/README.md, so half the
 # top-4 excerpt slots were the same paragraph twice (measurement 2026-11-04).
-# learn-harness-engineering is a third-party clone (walkingleaks/
-# learn-harness-engineering, its own LICENSE) that arrived on 2026-11-13. On
-# 2026-12-09 it held 1,812 of the 2,135 files the walker saw but the index did
-# not -- excluding it is what keeps a re-index from turning a 74-doc corpus into
-# one about someone else's repo.
+# learn-harness-engineering is a third-party clone (walkinglabs, its own
+# LICENSE) that arrived on 2026-11-13. On 2026-12-09 it held 1,812 of the
+# 2,135 files the walker saw but the index did not -- excluding it is what keeps
+# a re-index from turning a 74-doc corpus into one about someone else's repo.
+# docs/prompts/ already has its own index: prompts.db (15 docs, 18,802 chunks)
+# with find_prompt.py as the reader. Re-embedding it here would add 18,978
+# chunks of prompt library that compete with the notes for every top-4 slot.
+# tries/ is declared scratch in ~/Work/AGENTS.md. The trailing slash matters:
+# a bare "tries" also matches entries.md and properties.md.
 EXCLUDE = ("gods-eye-view", "NEXT-SESSION-ARCHIVE", ".verify", ".inbox",
            ".scaffold", "repro-zip", "data-model/artifacts-", "verify-zip2",
-           "learn-harness-engineering")
+           "learn-harness-engineering", "docs/prompts/", "tries/")
 SKIP_NAME_HINTS = ("secret", "credential", "password", ".env", "id_rsa",
                    "token", ".pem", ".key")
 EXTS = {".md", ".txt"}
