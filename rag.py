@@ -46,6 +46,15 @@ ROOT = Path("/home/de/Work")
 DB = Path(__file__).with_name("rag.db")
 LOG = DB.with_name("queries.jsonl")   # every ask, for building a training set
 MODEL = "BAAI/bge-small-en-v1.5"   # 384-dim, ~33 MB ONNX, strong for its size
+
+# bge-v1.5 takes an instruction on the QUERY side only (s2p retrieval: queries
+# get the sentence, passages get nothing). Measured 2026-12-09 on the 44
+# answerable questions: hit@1 45% -> 50%, file@4 70% -> 73%, MRR 0.553 -> 0.587,
+# passage@4 unchanged. It shifts every score down ~0.02 -- positives and
+# controls alike -- so the gate moves with it, 0.63 -> 0.62, and abstention
+# errors stay at 1 false refusal / 8 false accepts. Costs nothing to apply:
+# no re-index, because the documents are embedded exactly as before.
+QUERY_PREFIX = "Represent this sentence for searching relevant passages: "
 CHUNK_CHARS = 900                   # ~200-250 tokens
 MAX_FILE_BYTES = 1_000_000          # skip data dumps; they're not prose
 THREADS = 2                         # measured: 3.82 ch/s vs 3.10 at the default 4
@@ -83,14 +92,14 @@ SKIP_DIRS = {".venv", "node_modules", ".git", "backups", "__pycache__",
 
 # The abstention threshold, measured against eval_all.tsv on this corpus.
 # Re-derived 2026-12-09 on the live tree (44 answerable, 19 controls, 5,032
-# chunks): 0.63 costs 1 false refusal and 8 false accepts, and 0.67 costs 3 and
-# 8 -- so 0.63 answers two more questions for no extra false accept, which is
-# not a trade-off. On the 2026-11-04 subset every step traded one error class
-# for the other (0.67 = 3/3, 0.62 = 1/4), which is why 0.67 was kept then; the
-# corpus change broke the tie. Separation is still not clean: lowest answerable
-# 0.624, highest control 0.777. Re-run threshold.py when the corpus, the eval
-# set or the embedding model changes.
-MIN_SCORE = 0.63
+# chunks, with the query prefix below): 0.62 costs 1 false refusal and 8 false
+# accepts. Without the prefix the cut was 0.63 for the same 1 and 8 -- the
+# prefix lowers every score by ~0.02, so the threshold follows it down. Both are
+# not trade-offs against the 2026-11-04 subset (0.67 = 3/3, 0.62 = 1/4), where
+# every step traded one error class for the other; the corpus change broke the
+# tie. Separation is still not clean: lowest answerable 0.590, highest control
+# 0.763. Re-run threshold.py when the corpus, the eval set or the model changes.
+MIN_SCORE = 0.62
 # Default exclusion, measured: gods-eye-view alone was 2,027 of 2,551 chunks
 # (79%) and dropping it lifted hit@1 from 50% to 62% on the eval set. The clone
 # itself was deleted from ~/Work on 2026-11-03; the entry stays so that a
@@ -425,9 +434,19 @@ def load_matrix(con: sqlite3.Connection):
     return rows, mat
 
 
+def embed_query(embedder, question: str) -> np.ndarray:
+    """Embed a question with bge's retrieval instruction, as the model expects.
+
+    One helper so the prefix cannot be applied in two places and forgotten in
+    the third: search, search_reranked and eval must all embed the same way, or
+    a gate measured in eval would not describe what `ask` does.
+    """
+    return next(iter(embedder.query_embed([QUERY_PREFIX + question]))).astype(np.float32)
+
+
 def search(question: str, k: int = 4):
     embedder = TextEmbedding(MODEL, threads=THREADS)
-    q = next(iter(embedder.query_embed([question]))).astype(np.float32)
+    q = embed_query(embedder, question)
     con = connect()
     rows, mat = load_matrix(con)
     sims = mat @ q                      # vectors are L2-normalised by fastembed
@@ -456,7 +475,7 @@ def search_reranked(question: str, k: int = 4, min_score: float | None = None):
     path, so they stay as fast as they are without this flag.
     """
     embedder = TextEmbedding(MODEL, threads=THREADS)
-    q = next(iter(embedder.query_embed([question]))).astype(np.float32)
+    q = embed_query(embedder, question)
     con = connect()
     rows, mat = load_matrix(con)
     sims = mat @ q
@@ -679,7 +698,7 @@ def cmd_eval(args) -> None:
         question, expected = cells[0], cells[1]
         phrase = cells[2].strip().lower() if len(cells) > 2 else ""
         source = cells[3].strip() if len(cells) > 3 else "?"
-        q = next(iter(embedder.query_embed([question]))).astype(np.float32)
+        q = embed_query(embedder, question)
         sims = mat @ q
         order = np.argsort(-sims)[: args.k]
         if expected.strip() == "-":

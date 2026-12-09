@@ -23,7 +23,7 @@ for line in Path("eval_all.tsv").read_text().splitlines():
     if not line.strip() or line.startswith("#"):
         continue
     cells = line.split("\t")
-    q = next(iter(embedder.query_embed([cells[0]]))).astype(np.float32)
+    q = rag.embed_query(embedder, cells[0])
     best = float((mat @ q).max())
     (neg if cells[1].strip() == "-" else pos).append(best)
 

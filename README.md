@@ -68,17 +68,30 @@ The index was re-run on what `~/Work` actually contains — excluding the
 third-party clone, the prompt library that has its own `prompts.db`, and scratch.
 This is the first measurement on the corpus the system is used against.
 
-| corpus | docs | chunks | hit@1 | file@4 | MRR | passage@4 |
+| configuration | docs | chunks | hit@1 | file@4 | MRR | passage@4 |
 | --- | --- | --- | --- | --- | --- | --- |
-| live tree | 214 | 5,032 | **45%** | **70%** | **0.553** | **50%** |
+| live tree, no query prefix | 214 | 5,032 | 45% | 70% | 0.553 | 50% |
+| **live tree + query prefix (shipped)** | 214 | 5,032 | **50%** | **73%** | **0.587** | **50%** |
+| live tree, `bge-base-en-v1.5` (768d) | 214 | 5,037 | 41% | 64% | 0.494 | 30% |
 
-By source: tuned 71%, blind 44%, paraphrase 18%, user 50%, assisted 75%.
-Before the re-index the same questions scored 57% / 80% on a 74-document subset.
-The drop is the honest cost of 3.4× more competitors: more documents about more
-subjects means more confusable neighbours, and the small corpus was flattering.
+By source, with the prefix: tuned 71%, blind 50%, paraphrase 27%, user 67%,
+assisted 50%. Before the re-index the same questions scored 57% / 80% on a
+74-document subset, so the 45% row is the honest cost of 3.4× more competitors.
 
-Three things that were then measured rather than assumed:
+**The query prefix is the one change that paid.** bge-v1.5 expects an instruction
+on the query side (`Represent this sentence for searching relevant passages: `),
+which fastembed does not add for you. Applying it lifted hit@1 from 45% to 50%
+and file@4 from 70% to 73% with **no re-index**, because the documents are
+embedded exactly as before. It also lowers every score by ~0.02, positives and
+controls alike, so the gate moved from 0.63 to 0.62 and the error counts stayed
+at 1 false refusal and 8 false accepts.
 
+Four things that were then measured rather than assumed:
+
+- **A bigger embedder is worse here.** `bge-base-en-v1.5` (768 dims, 210 MB)
+  scored 41% hit@1 and 30% passage@4 unprefixed, and 34% / 39% prefixed — worse
+  than the 33 MB model in every configuration, at 0.92 chunks/s to index instead
+  of 2.95. "Stronger embeddings" is not a lever for this corpus.
 - **Cutting the corpus does not fix it.** Ten candidate cuts were masked out of
   the loaded matrix, so no re-index was needed. Eight made it worse — dropping
   the 227-chunk `NEXT-SESSION.md` cost 4 points of hit@1, because that file
@@ -88,7 +101,7 @@ Three things that were then measured rather than assumed:
 - **Re-ranking is a loss here too.** Cosine + cross-encoder gave 43% hit@1 and
   41% passage@4 against 45% / 50% for plain cosine, at 2.78 s/query, changing
   29 of 44 top-1 results for the worse in aggregate.
-- **The gate moved.** Re-derived on this corpus it is 0.63, not 0.67 (see below).
+- **The gate moved.** Re-derived on this corpus it is 0.62, not 0.67 (see below).
 
 **File-level and passage-level are different questions.** `hit@4` says the right
 document came back; `passage@4` says a chunk containing the expected phrase was
@@ -121,15 +134,16 @@ numbers with no topical words; the heading carries the topic. 62% -> 75% hit@1
 in an isolated A/B (`experiment.py`). The prefix is embedded but not shown to
 the model, to keep the prompt small.
 
-**Abstention gate (`--min-score`, default 0.63).** Re-derived 2026-12-09 on the
-live tree (44 answerable, 19 controls, 5,032 chunks): the lowest answerable
-question scores **0.624**, the highest control **0.777**, so the two overlap and
-no cut is clean. At 0.63 the sweep costs 1 false refusal and 8 false accepts;
-0.67 gives 3 and 8, 0.62 gives 0 and 10. 0.63 is kept because it is **not** a
-trade-off — two more questions answered for the same number of false accepts.
-The 2026-11-04 subset gave 0.67 (3 and 3 against 1 and 4 at 0.62), where every
-step did trade one error class for the other; indexing the real tree broke that
-tie. `threshold.py` prints the whole curve.
+**Abstention gate (`--min-score`, default 0.62).** Re-derived 2026-12-09 on the
+live tree (44 answerable, 19 controls, 5,032 chunks, with the bge query prefix):
+the lowest answerable question scores **0.590**, the highest control **0.763**, so
+the two overlap and no cut is clean. At 0.62 the sweep costs 1 false refusal and
+8 false accepts; 0.64 costs 3 and 7, 0.66 costs 4 and 7. Without the prefix the
+cut was 0.63 for the same 1 and 8 — the prefix lowers every score by ~0.02, so
+the threshold follows it down. The 2026-11-04 subset gave 0.67 (3 and 3 against 1
+and 4 at 0.62), where every step did trade one error class for the other;
+indexing the real tree broke that tie. `threshold.py` prints the whole curve and
+embeds its questions through `rag.embed_query`, the same path `ask` uses.
 
 The gate is worth keeping because **the model alone refuses only 4 of 8 controls**
 tested with it disabled: tungsten, the World Cup and the VPS cost were refused,

@@ -41,15 +41,16 @@ loop uses to fall back to OpenCode — do not turn it into exit 1.
 ## Invariants — do not regress these
 
 1. **The abstention gate is a measured number, not a taste.** Default
-   `--min-score 0.63`; the comment in `rag.py` records the measurement that
+   `--min-score 0.62`; the comment in `rag.py` records the measurement that
    produced it: re-derived 2026-12-09 on the live tree (44 answerable, 19
-   controls, 5,032 chunks), the lowest answerable question scores 0.624 and the
-   highest control 0.777, so the two overlap and no cut is clean: 0.63 costs 1
-   false refusal and 8 false accepts, 0.67 costs 3 and 8, 0.62 costs 0 and 10.
-   0.63 beats 0.67 without a trade-off — two more questions answered, the same
-   false accepts. The 2026-11-04 subset gave 0.67 (3/3 versus 1/4 at 0.62),
-   which was a genuine trade; the corpus grew and broke the tie. Re-measure
-   whenever the corpus, the eval set or the embedding model changes.
+   controls, 5,032 chunks, with the bge query prefix applied), the lowest
+   answerable question scores 0.590 and the highest control 0.763, so the two
+   overlap and no cut is clean: 0.62 costs 1 false refusal and 8 false accepts,
+   0.64 costs 3 and 7, 0.66 costs 4 and 7. The prefix lowers every score by
+   ~0.02, which is why the cut moved from 0.63 to 0.62 while the error counts
+   stayed at 1 and 8. Re-measure whenever the corpus, the eval set, the model or
+   the prefix changes — `threshold.py` must be run against the same query path
+   `ask` uses, which is why both call `rag.embed_query`.
 2. **Neither model reliably obeys "answer only from the excerpts".** The 1.5B
    substituted a fact on 3 of 4 adjacent-but-unanswered questions; the 3B refused
    those while answering all 3 answerable ones. Swapping the default model without
@@ -57,7 +58,7 @@ loop uses to fall back to OpenCode — do not turn it into exit 1.
    back.
 3. **Chunks are packed from whole paragraphs, never mid-sentence.** A split
    sentence is the most common cause of "RAG ignored my file".
-4. **Negative rows are controls.** In `eval_all.tsv`, 15 of 34 rows answer `-` and
+4. **Negative rows are controls.** In `eval_all.tsv`, 19 of 63 rows answer `-` and
    must score below the gate. A negative above the gate is a false accept, not a
    rounding error.
 5. **`queries.jsonl` is append-only and valuable; `rag.db` is disposable.** Every
