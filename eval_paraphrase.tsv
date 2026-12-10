@@ -15,6 +15,6 @@ backup tool?	herm-backup/README.md	restic	paraphrase
 chart stack?	data-viz/README.md	duckdb	paraphrase
 wake word broken?	NEXT-SESSION.md	wake word	paraphrase
 what runs the dashboard?	status-board/README.md	systemd	paraphrase
-What did the audit find, and what still needs checking?	security-audit/herm-bot/run-1/REPORT.md,security-audit/herm-bot/run-1/NEEDS-VALIDATION.md	leads	paraphrase
+What did the herm-bot audit find, and what still needs checking?	security-audit/herm-bot/run-1/REPORT.md,security-audit/herm-bot/run-1/NEEDS-VALIDATION.md	leads	paraphrase
 How do the voice loop and the Telegram bot hand work to each other?	voice-loop/README.md,telegram-opencode-bot/README.md	ask.sh	paraphrase
 does the voice assistant send audio anywhere?	voice-loop/README.md	discarded	paraphrase
