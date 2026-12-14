@@ -6,7 +6,7 @@ torch. Built 2026-10-28; every number below was measured on this machine.
 ```
 index  : files -> filter -> heading-aware chunks -> embed (bge-small) -> sqlite
 search : question -> embed -> cosine top-k -> chunks + scores
-ask    : search -> abstenion gate -> llama-server (Qwen3.5-2B) -> answer
+ask    : search -> abstention gate -> llama-server (Qwen3.5-2B) -> answer
 ```
 
 ## Use
@@ -30,6 +30,21 @@ Separate index for a different tree:
 .venv/bin/python rag.py --db ge.db ask "what data sources feed the dashboard"
 ```
 
+Every `index` run ends with what it did **not** index: excluded paths, files
+whose names tripped the credential filter, files over the size cap, and chunks
+dropped for being under 40 characters. Two flags act on that list, deliberately
+and one file at a time:
+
+```sh
+.venv/bin/python rag.py index --include-path ~/Work/notes/token-budget.md
+.venv/bin/python rag.py index --min-chunk-chars 0    # keep "Use 8797."
+```
+
+`--include-path` names one exact file and prints it in the run summary; its text
+then reaches the model prompt and the answers recorded in the query log. It is
+not a way to switch the filter off. `--min-chunk-chars` changes the index, so
+every retrieval number above describes the old one until it is re-measured.
+
 ## Measured results
 
 **The rows below are the 2026-10/11 tuning runs, each measured on a subset of the
@@ -47,13 +62,19 @@ Retrieval, `eval.tsv` (7 answerable questions + 4 controls), top-4 chunks:
 | final (heading prefixes + 900-char cap) | **598** | **86%** | **86%** | **0.857** | **71%** |
 | **blind set, documents never read** | 604 | **38%** | **62%** | **0.469** | **38%** |
 
+The last row is a 604-chunk measurement. Re-measured on the live 5,032-chunk
+tree it is **44% hit@1 (n=16)** and **50% passage@4** — see
+`REVIEW-2026-12-09.md` §2, which audited this table. The cells above are kept
+as they were measured, on the corpus they were measured on.
+
 **Read the last row before trusting any of the others.** The 86% was measured with
 questions written by someone who had read the passages — a test that got
 accidentally easy. `eval_assistant.tsv` is 8 questions written from file titles
 only, on documents never opened, then phrase-verified. Same retriever, same
-metric: **38%**. One failure was total — "how do I talk to the phone over the
-cable" placed `android-docker/README.md` at rank **173 of 604**, because the
-question shares no vocabulary with the answer.
+metric: **38%** on the 604-chunk corpus, **44%** (n=16) on the live tree. One
+failure was total — "how do I talk to the phone over the cable" placed
+`android-docker/README.md` at rank **173 of 604**, because the question shares
+no vocabulary with the answer.
 
 Real accuracy sits somewhere between those rows and stays unsettled until the
 hand-written set exists. A number quoted without saying which set produced it is
@@ -190,8 +211,8 @@ chunk wins; the filter drops rows; the speaker hears the prose that remains.
 ## Known limitations
 
 - Passage selection is the weak spot: passage@4 52% vs file@4 83% on the current
-  29-question set. For `rag.py`, a cross-encoder re-ranker was measured twice and
-  **not adopted**. On the 19-question set at top-12 it looked like a win
+  63-row set (44 answerable, 19 controls). For `rag.py`, a cross-encoder
+  re-ranker was measured twice and **not adopted**. On the 19-question set at top-12 it looked like a win
   (passage@4 42% -> 53%, hit@1 63% -> 68%); on the enlarged 29-question set the
   same configuration gave hit@1 59% -> 62%, file@4 83% -> **76%**, passage@4
   52% -> 52%. Re-ranking cost 7.9 s/query. It is kept as opt-in `--rerank` in
@@ -268,4 +289,3 @@ VOICE_LOOP_QUOTE=1 ./voice-loop/ask.sh "what did the 820m check warn about"
 `ask --json` prints one object on stdout (`refused`, `answer`, `sources`,
 `top_score`, and `extractive` in quote mode) and exits 3 on refusal — that exit
 code is the fallback signal. Diagnostics go to stderr.
-
