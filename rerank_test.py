@@ -5,6 +5,11 @@ The re-ranker only reorders candidates that cosine already found: retrieval is
 still the gate, so a passage that cosine never returns cannot be rescued.
 
 Run: .venv/bin/python rerank_test.py [model]
+
+Repaired 2026-12-14: embedded the query without the bge instruction, so the
+verdict quoted in the README and AGENTS.md invariant 2 was measured on a
+different query path than `ask` uses. It now calls rag.embed_query. Re-running
+is what makes the recorded numbers describe the shipped path.
 """
 import sys
 import time
@@ -36,7 +41,7 @@ ranks_before, ranks_after, files_after, times = [], [], [], []
 for question, expected, phrase in cases:
     if expected == "-":
         continue
-    q = next(iter(embedder.query_embed([question]))).astype(np.float32)
+    q = rag.embed_query(embedder, question)
     sims = mat @ q
     cand = np.argsort(-sims)[:CANDS]
 
