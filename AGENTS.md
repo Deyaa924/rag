@@ -73,6 +73,12 @@ loop uses to fall back to OpenCode — do not turn it into exit 1.
    `source` column matters: `tuned` was written with the passages already read
    (optimistic), `blind` from titles only (realistic). Never quote a blended score
    as if the sets were equally hard.
+8. **A database is tied to one corpus root, stamped in its `meta` table.**
+   `incremental_update` removes whatever the walk does not see, so a run with a
+   narrower `--root` would delete the rest of the index — which is how the
+   2026-12-13 run lost every real document. A root change now refuses; use
+   `--rebuild` to replace the corpus or `--db` for a second one. Legitimate
+   deletion under the *same* root is unaffected.
 
 ## Verify before saying it works
 

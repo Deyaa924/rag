@@ -258,6 +258,8 @@ def connect(db: Path | None = None) -> sqlite3.Connection:
     con.execute("""CREATE TABLE IF NOT EXISTS chunks(
         id INTEGER PRIMARY KEY, doc_id INTEGER, ord INTEGER,
         text TEXT, ctx TEXT, vec BLOB)""")
+    con.execute("""CREATE TABLE IF NOT EXISTS meta(
+        key TEXT PRIMARY KEY, value TEXT)""")
     # Migration for indexes built before hashing existed: NULL hash means
     # "unknown", which forces that file to be re-embedded exactly once.
     try:
@@ -343,6 +345,11 @@ def full_build(embedder, root: str, exclude: tuple[str, ...]) -> None:
     if tmp.exists():
         tmp.unlink()
     con = connect(tmp)
+    # Stamp the corpus root this database belongs to. incremental_update
+    # refuses to prune against a different root (see the guard there).
+    con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('root', ?)",
+                (str(Path(root).resolve()),))
+    con.commit()
 
     t0 = time.time()
     pending: list[tuple[Path, list[tuple[str, str]]]] = []
@@ -378,6 +385,21 @@ def incremental_update(embedder, root: str, exclude: tuple[str, ...]) -> None:
     """Re-embed only files whose content changed; drop files that vanished."""
     t0 = time.time()
     con = connect()
+    # A database belongs to one corpus, and removal here means "not seen in
+    # this walk" -- so a run with a narrower --root would delete the entire
+    # rest of the index. That is exactly how the 2026-12-13 run lost every
+    # real document. Refuse a root change instead; --rebuild replaces the
+    # corpus on purpose, and --db is the documented way to keep a second one.
+    stored = con.execute("SELECT value FROM meta WHERE key='root'").fetchone()
+    root_abs = str(Path(root).resolve())
+    if stored and stored[0] != root_abs:
+        sys.exit(f"this index is tied to {stored[0]}; refusing to prune "
+                 f"against {root_abs}. Use --rebuild to replace the corpus, "
+                 "or --db to index a different one.")
+    if not stored:                     # legacy database built before the stamp
+        con.execute("INSERT OR REPLACE INTO meta(key, value) "
+                    "VALUES('root', ?)", (root_abs,))
+        con.commit()
     known = {path: (doc_id, digest) for doc_id, path, digest
              in con.execute("SELECT id, path, hash FROM docs")}
 
