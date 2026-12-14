@@ -17,9 +17,11 @@ Design choices, and why:
   * The prompt tells the model to answer only from the excerpts, and the score
     gate refuses clearly-unrelated questions before any model runs. Measured
     limits: the instruction alone did NOT stop invention with the 1.5B (3 of 4
-    adjacent questions answered with a substituted fact); the 3B refuses those
-    while still answering all 3 answerable questions. The gate filters
-    off-topic, not on-topic-but-unanswered.
+    adjacent questions answered with a substituted fact). An earlier note here
+    said the 3B refuses those while answering every answerable question; the
+    wider control set does not support that, which is why the default is now
+    the 2B (see the LLM comment below). The gate filters off-topic, not
+    on-topic-but-unanswered.
 
 Usage
     .venv/bin/python rag.py index
@@ -44,8 +46,16 @@ from fastembed import TextEmbedding
 
 ROOT = Path("/home/de/Work")
 DB = Path(__file__).with_name("rag.db")
-LOG = DB.with_name("queries.jsonl")   # every ask, for building a training set
 MODEL = "BAAI/bge-small-en-v1.5"   # 384-dim, ~33 MB ONNX, strong for its size
+
+# The query log is resolved at call time from the database in use, by
+# log_path(). It used to be a module constant computed from the import-time DB,
+# so `rag.py --db ge.db ask ...` appended to the log beside the *default* index
+# while the rows it described lived in ge.db -- exactly the two-corpus workflow
+# the README documents. index.lock and llama.lock already followed DB because
+# they are computed at call time; this makes the log do the same. --log still
+# overrides it outright.
+LOG_OVERRIDE: Path | None = None
 
 # bge-v1.5 takes an instruction on the QUERY side only (s2p retrieval: queries
 # get the sentence, passages get nothing). Measured 2026-12-09 on the 44
@@ -56,6 +66,15 @@ MODEL = "BAAI/bge-small-en-v1.5"   # 384-dim, ~33 MB ONNX, strong for its size
 # no re-index, because the documents are embedded exactly as before.
 QUERY_PREFIX = "Represent this sentence for searching relevant passages: "
 CHUNK_CHARS = 900                   # ~200-250 tokens
+# Chunks shorter than this are dropped as noise, and they used to be dropped in
+# silence: a section whose whole body is "Use 8797." indexed to nothing, which
+# is exactly the shape of fact a notes corpus is full of. The floor is a
+# recall decision, not a credential safeguard, so it is a flag and every index
+# run reports what it dropped. The default stays 40 because lowering it
+# changes the index and therefore every retrieval number quoted in the README;
+# that is a re-index decision for the person who owns the corpus.
+MIN_CHUNK_CHARS = 40
+SHOW_SKIP_PATHS = 5                 # how many examples the skip summary prints
 MAX_FILE_BYTES = 1_000_000          # skip data dumps; they're not prose
 THREADS = 2                         # measured: 3.82 ch/s vs 3.10 at the default 4
                                     # (HT costs more than it pays on 2 cores)
@@ -139,34 +158,68 @@ SYSTEM = (
 # --------------------------------------------------------------------------- #
 # ingest
 # --------------------------------------------------------------------------- #
-def iter_files(root: Path, exclude: tuple[str, ...] = ()):
+def iter_files(root: Path, exclude: tuple[str, ...] = (),
+               skips: list[tuple[Path, str]] | None = None,
+               include: frozenset[str] = frozenset()):
+    """Yield indexable files, appending (path, reason) to `skips` for the rest.
+
+    Every decision that keeps a file out of the index is recorded here, because
+    a silent omission is indistinguishable from an empty note. `include` holds
+    realpath()s of files the credential filter would skip; it is the deliberate
+    per-file override, so it can only ever name one path, never a pattern.
+    """
+    def note(p: Path, reason: str) -> None:
+        if skips is not None:
+            skips.append((p, reason))
+
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames
-                       if d not in SKIP_DIRS
-                       and not any(e in str(Path(dirpath) / d) for e in exclude)]
+        keep = []
+        for d in dirnames:
+            if d in SKIP_DIRS:
+                continue                       # .git/.venv noise, not a note
+            here = Path(dirpath) / d
+            hit = next((e for e in exclude if e in str(here)), None)
+            if hit:
+                note(here, f"excluded path: {hit}")
+                continue
+            keep.append(d)
+        dirnames[:] = keep
         for name in filenames:
             p = Path(dirpath) / name
             if p.suffix.lower() not in EXTS:
-                continue
-            if any(e in str(p) for e in exclude):
+                continue                       # not a text note; nothing lost
+            hit = next((e for e in exclude if e in str(p)), None)
+            if hit:
+                note(p, f"excluded path: {hit}")
                 continue
             low = name.lower()
-            if any(h in low for h in SKIP_NAME_HINTS):
+            hint = next((h for h in SKIP_NAME_HINTS if h in low), None)
+            if hint and os.path.realpath(str(p)) not in include:
+                note(p, f"name-hint: {hint}")
                 continue
             try:
-                if p.stat().st_size > MAX_FILE_BYTES:
-                    continue
-                yield p
-            except OSError:
+                size = p.stat().st_size
+            except OSError as e:
+                note(p, f"unreadable: {e.__class__.__name__}")
                 continue
+            if size > MAX_FILE_BYTES:
+                note(p, f"over {MAX_FILE_BYTES // 1000} KB ({size // 1000} KB)")
+                continue
+            yield p
 
 
-def chunk_text(text: str, size: int = CHUNK_CHARS) -> list[str]:
+def chunk_text(text: str, size: int = CHUNK_CHARS,
+               min_chars: int = MIN_CHUNK_CHARS,
+               dropped: list[str] | None = None) -> list[str]:
     """Pack whole paragraphs into chunks of <= size chars.
 
     A paragraph longer than `size` is split on sentence ends; only then, on
     whitespace. The last paragraph of a chunk carries into the next one as
     overlap, so an answer straddling a boundary is still retrievable.
+
+    Chunks at or under `min_chars` are dropped; pass a list as `dropped` to
+    collect them, so an index run can say what it discarded instead of losing
+    it quietly.
     """
     paras = [p.strip() for p in text.split("\n\n") if p.strip()]
     chunks: list[str] = []
@@ -195,7 +248,13 @@ def chunk_text(text: str, size: int = CHUNK_CHARS) -> list[str]:
     out = []
     for c in chunks:                 # enforce the ceiling set by hard_split()
         out.extend(hard_split(c, size) if len(c) > size else [c])
-    return [c for c in out if len(c.strip()) > 40]
+    kept = []
+    for c in out:
+        if len(c.strip()) > min_chars:
+            kept.append(c)
+        elif dropped is not None:
+            dropped.append(c.strip())
+    return kept
 
 
 def split_long(para: str, size: int) -> list[str]:
@@ -231,7 +290,8 @@ def hard_split(text: str, size: int) -> list[str]:
     return parts
 
 
-def section_chunks(path: Path) -> list[tuple[str, str]]:
+def section_chunks(path: Path, min_chars: int = MIN_CHUNK_CHARS,
+                   dropped: list[str] | None = None) -> list[tuple[str, str]]:
     """Return (text_to_embed, text_to_show) pairs.
 
     Each chunk carries 'Document: <name>. Section: <heading>.' before its body
@@ -245,7 +305,7 @@ def section_chunks(path: Path) -> list[tuple[str, str]]:
         m = re.match(r"(#{1,4}) (.+)", part)
         head = m.group(2).strip() if m else ""
         body = part.split("\n", 1)[-1] if m else part
-        for c in chunk_text(body):
+        for c in chunk_text(body, min_chars=min_chars, dropped=dropped):
             out.append((f"Document: {path.name}. Section: {head}.\n\n{c}", c))
     return out
 
@@ -258,6 +318,11 @@ def connect(db: Path | None = None) -> sqlite3.Connection:
     con.execute("""CREATE TABLE IF NOT EXISTS chunks(
         id INTEGER PRIMARY KEY, doc_id INTEGER, ord INTEGER,
         text TEXT, ctx TEXT, vec BLOB)""")
+    # Which embedding model built these vectors. Without it, swapping the ONNX
+    # revision or the fastembed version mixes old and new vectors silently and
+    # every score shifts with nothing on screen to explain it.
+    con.execute("""CREATE TABLE IF NOT EXISTS meta(
+        key TEXT PRIMARY KEY, value TEXT)""")
     # Migration for indexes built before hashing existed: NULL hash means
     # "unknown", which forces that file to be re-embedded exactly once.
     try:
@@ -265,6 +330,32 @@ def connect(db: Path | None = None) -> sqlite3.Connection:
     except sqlite3.OperationalError:
         pass
     return con
+
+
+def stamp_model(con: sqlite3.Connection) -> None:
+    """Record the model and vector width this index was built with."""
+    dim = con.execute("SELECT length(vec) FROM chunks LIMIT 1").fetchone()
+    rows = [("model", MODEL), ("dim", str(dim[0] // 4) if dim else "?")]
+    con.executemany("INSERT INTO meta(key, value) VALUES(?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value", rows)
+
+
+def check_model(con: sqlite3.Connection) -> None:
+    """Warn, do not fail, when the vectors on disk came from another model.
+
+    A warning rather than an exit: the index is still readable, and a person
+    who knows what they are doing may want the scores anyway. Silence is the
+    one thing this must not be.
+    """
+    try:
+        meta = dict(con.execute("SELECT key, value FROM meta"))
+    except sqlite3.OperationalError:
+        return                                  # pre-meta index; stamp on next run
+    built = meta.get("model")
+    if built and built != MODEL:
+        print(f"warning: index was built with {built}, this run uses {MODEL} — "
+              f"scores from mixed vectors mean nothing. Re-run `index --rebuild`.",
+              file=sys.stderr)
 
 
 def file_hash(p: Path) -> str:
@@ -318,23 +409,73 @@ def _index_lock():
     return fh
 
 
+def report_skips(skips: list[tuple[Path, str]],
+                 short: list[tuple[Path, str]],
+                 min_chars: int = MIN_CHUNK_CHARS) -> None:
+    """Say what did not reach the index, and why.
+
+    This is the whole point of the change it belongs to: the walker and the
+    chunker were careful, and silent. A file that is missing from the index
+    looks exactly like a note that says nothing, so an omission the user cannot
+    see is an omission they cannot correct.
+    """
+    if not skips and not short:
+        print("nothing skipped: every eligible file went in")
+        return
+    if skips:
+        groups: dict[str, list[Path]] = {}
+        for p, reason in skips:
+            groups.setdefault(reason, []).append(p)
+        print(f"\nnot indexed: {len(skips)} path(s)")
+        for reason, paths in sorted(groups.items()):
+            print(f"  {len(paths):4d}  {reason}")
+            for p in paths[:SHOW_SKIP_PATHS]:
+                print(f"        {p}")
+            if len(paths) > SHOW_SKIP_PATHS:
+                print(f"        … and {len(paths) - SHOW_SKIP_PATHS} more")
+    if short:
+        files = len({p for p, _ in short})
+        print(f"\ndropped {len(short)} chunk(s) at or under {min_chars} chars"
+              f" from {files} file(s) — `--min-chunk-chars 0` keeps them:")
+        # Counts and paths only. The chunk text is note content, and index
+        # output ends up in terminals, scrollback and pasted logs; a report of
+        # what was skipped must not be a copy of what was skipped.
+        for p, text in short[:SHOW_SKIP_PATHS]:
+            print(f"        {p} ({len(text)} chars)")
+        if len(short) > SHOW_SKIP_PATHS:
+            print(f"        … and {len(short) - SHOW_SKIP_PATHS} more")
+
+
 def cmd_index(args) -> None:
     embedder = TextEmbedding(MODEL, threads=THREADS)
     exclude = tuple(e for e in (args.exclude or "").split(",") if e)
+    include = frozenset(os.path.realpath(p) for p in (args.include_path or ()))
+    min_chars = args.min_chunk_chars
+
+    if include:
+        print("override: indexing paths the credential filter would skip.\n"
+              "  Their text reaches the model prompt and the answers recorded "
+              f"in {log_path().name}.")
+        for p in sorted(include):
+            print(f"  {p}")
 
     lock = _index_lock()
     try:
         if args.rebuild or not DB.exists():
-            full_build(embedder, args.root, exclude)
+            full_build(embedder, args.root, exclude,
+                       include=include, min_chars=min_chars)
         else:
-            incremental_update(embedder, args.root, exclude)
+            incremental_update(embedder, args.root, exclude,
+                               include=include, min_chars=min_chars)
     finally:
         import fcntl
         fcntl.flock(lock, fcntl.LOCK_UN)
         lock.close()
 
 
-def full_build(embedder, root: str, exclude: tuple[str, ...]) -> None:
+def full_build(embedder, root: str, exclude: tuple[str, ...],
+               *, include: frozenset[str] = frozenset(),
+               min_chars: int = MIN_CHUNK_CHARS) -> None:
     # Build into a side file and swap on success. Committing per file means a
     # killed run leaves a *partial* index; writing to a temp file means the old
     # index stays usable until the new one is complete, and os.replace is
@@ -345,14 +486,21 @@ def full_build(embedder, root: str, exclude: tuple[str, ...]) -> None:
     con = connect(tmp)
 
     t0 = time.time()
+    skips: list[tuple[Path, str]] = []
+    short: list[tuple[Path, str]] = []
     pending: list[tuple[Path, list[tuple[str, str]]]] = []
-    for p in sorted(iter_files(Path(root), exclude)):
+    for p in sorted(iter_files(Path(root), exclude, skips, include)):
+        dropped: list[str] = []
         try:
-            ch = section_chunks(p)
+            ch = section_chunks(p, min_chars=min_chars, dropped=dropped)
         except OSError:
+            skips.append((p, "unreadable"))
             continue
+        short.extend((p, t) for t in dropped)
         if ch:
             pending.append((p, ch))
+        elif not dropped:        # dropped chunks are already named above
+            skips.append((p, "no indexable text"))
 
     total_chunks = sum(len(c) for _, c in pending)
     print(f"{len(pending)} files -> {total_chunks} chunks "
@@ -367,23 +515,29 @@ def full_build(embedder, root: str, exclude: tuple[str, ...]) -> None:
         print(f"\r  embedded {done}/{total_chunks} chunks "
               f"({done / max(time.time() - t1, 1e-9):.1f}/s)  {p.name[:40]:<40}",
               end="", flush=True)
+    stamp_model(con)
     con.commit()
     con.close()
     os.replace(tmp, DB)
     print(f"\nindexed in {time.time() - t0:.1f}s -> {DB} "
           f"({DB.stat().st_size / 1e6:.1f} MB)")
+    report_skips(skips, short, min_chars)
 
 
-def incremental_update(embedder, root: str, exclude: tuple[str, ...]) -> None:
+def incremental_update(embedder, root: str, exclude: tuple[str, ...],
+                       *, include: frozenset[str] = frozenset(),
+                       min_chars: int = MIN_CHUNK_CHARS) -> None:
     """Re-embed only files whose content changed; drop files that vanished."""
     t0 = time.time()
     con = connect()
     known = {path: (doc_id, digest) for doc_id, path, digest
              in con.execute("SELECT id, path, hash FROM docs")}
 
+    skips: list[tuple[Path, str]] = []
+    short: list[tuple[Path, str]] = []
     seen: set[str] = set()
     new = changed = unchanged = removed = chunks_done = 0
-    for p in sorted(iter_files(Path(root), exclude)):
+    for p in sorted(iter_files(Path(root), exclude, skips, include)):
         key = str(p)
         seen.add(key)
         digest = file_hash(p)
@@ -391,10 +545,13 @@ def incremental_update(embedder, root: str, exclude: tuple[str, ...]) -> None:
         if doc_id is not None and old == digest:
             unchanged += 1
             continue
+        dropped: list[str] = []
         try:
-            chunks = section_chunks(p)
+            chunks = section_chunks(p, min_chars=min_chars, dropped=dropped)
         except OSError:
+            skips.append((p, "unreadable"))
             continue
+        short.extend((p, t) for t in dropped)
         if not chunks:                    # file became empty: treat as removal
             if doc_id is not None:
                 con.execute("DELETE FROM chunks WHERE doc_id = ?", (doc_id,))
@@ -418,16 +575,20 @@ def incremental_update(embedder, root: str, exclude: tuple[str, ...]) -> None:
             removed += 1
     con.commit()
 
+    stamp_model(con)
+    con.commit()
     total = con.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
     print(f"\n{unchanged} unchanged, {changed} updated, {new} new, {removed} removed"
           f" — {chunks_done} chunks embedded in {time.time() - t0:.1f}s"
           f" (index: {total} chunks, {DB.stat().st_size / 1e6:.1f} MB)")
+    report_skips(skips, short, min_chars)
 
 
 # --------------------------------------------------------------------------- #
 # retrieve
 # --------------------------------------------------------------------------- #
 def load_matrix(con: sqlite3.Connection):
+    check_model(con)
     rows = con.execute("""SELECT c.id, c.text, c.vec, d.path
                           FROM chunks c JOIN docs d ON d.id = c.doc_id
                           ORDER BY c.id""").fetchall()
@@ -570,7 +731,16 @@ def _run_server(payload: dict, endpoint: str) -> tuple[dict, float]:
             data = json.loads(r.read())
     finally:
         proc.terminate()
-        proc.wait(timeout=10)
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            # A server that ignores SIGTERM must not turn a good answer into a
+            # traceback: kill it, reap what we can, and keep the answer.
+            proc.kill()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
         fcntl.flock(lock, fcntl.LOCK_UN)
         lock.close()
     return data, time.time() - t0
@@ -598,6 +768,17 @@ def ask_chat(system: str, user: str, n_predict: int = 220) -> tuple[str, float]:
     except (KeyError, IndexError):
         sys.exit(f"unexpected server response: {str(data)[:300]}")
     return content.strip(), dt
+
+
+def display_name(path: str) -> str:
+    """The last two path components, for the prompt.
+
+    `Path(p).name` made three different README.md files indistinguishable to
+    the model, which is a citation it cannot resolve. The file name spoken in
+    extractive mode stays a basename: it is read aloud, not cited.
+    """
+    parts = Path(path).parts
+    return "/".join(parts[-2:]) if len(parts) > 1 else Path(path).name
 
 
 def cmd_ask(args) -> None:
@@ -664,7 +845,7 @@ def cmd_ask(args) -> None:
         return
 
     excerpts = "\n\n".join(
-        f"[{i + 1}] {Path(p).name}\n{t}" for i, (_, t, p) in enumerate(hits))
+        f"[{i + 1}] {display_name(p)}\n{t}" for i, (_, t, p) in enumerate(hits))
     diag(f"\nThinking locally ({Path(LLM).name})…")
     answer, dt = ask_chat(SYSTEM, f"Excerpts:\n\n{excerpts}\n\n"
                                   f"Question: {args.question}")
@@ -756,9 +937,24 @@ def cmd_eval(args) -> None:
               f"vs positives mean {np.mean([b for *_, b, _ in pos]):.3f}")
 
 
+def log_path() -> Path:
+    """The query log for this run: beside the database in use, unless --log.
+
+    Named for the database when it is not the default, so a second corpus
+    (`--db ge.db`) cannot append its questions to the first one's training set.
+    The default keeps the historical `queries.jsonl` name: that file is not
+    regenerable, so it does not get renamed under anyone.
+    """
+    if LOG_OVERRIDE:
+        return LOG_OVERRIDE
+    if DB.name == "rag.db":
+        return DB.with_name("queries.jsonl")
+    return DB.with_name(f"{DB.stem}.queries.jsonl")
+
+
 def log_query(args, sources, top_score, *, refused, answer, seconds,
               extractive=False):
-    """Append one record to queries.jsonl.
+    """Append one record to the query log.
 
     This is the cheapest form of "learning": it costs nothing, changes no
     behaviour, and turns ordinary use into the labelled pairs a re-ranker or a
@@ -780,20 +976,25 @@ def log_query(args, sources, top_score, *, refused, answer, seconds,
         "seconds": round(seconds, 1),
         "model": Path(LLM).name,
         "ctx": CTX,
+        # Ties the row to a corpus state: the notes are private, so a score can
+        # never be re-derived from the tree, but two rows can be told apart.
+        "corpus": _fingerprint(),
         "label": None,
     }
+    log = log_path()
     try:
-        with open(LOG, "a", encoding="utf-8") as fh:
+        with open(log, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
     except OSError as e:
-        print(f"warning: could not write {LOG}: {e}", file=sys.stderr)
+        print(f"warning: could not write {log}: {e}", file=sys.stderr)
 
 
 def _read_log() -> list[dict]:
-    if not LOG.exists():
+    log = log_path()
+    if not log.exists():
         return []
     out = []
-    for line in LOG.read_text(encoding="utf-8").splitlines():
+    for line in log.read_text(encoding="utf-8").splitlines():
         if line.strip():
             try:
                 out.append(json.loads(line))
@@ -806,7 +1007,7 @@ def cmd_review(args) -> None:
     """Show logged questions, newest last, with an index for `label`."""
     recs = _read_log()
     if not recs:
-        sys.exit(f"no log yet at {LOG}")
+        sys.exit(f"no log yet at {log_path()}")
     shown = 0
     for i, r in enumerate(recs, 1):
         if args.unlabeled and r.get("label"):
@@ -831,10 +1032,11 @@ def cmd_label(args) -> None:
     if args.verdict not in ("good", "bad", "skip"):
         sys.exit("verdict must be good, bad or skip")
     recs[args.index - 1]["label"] = None if args.verdict == "skip" else args.verdict
-    tmp = LOG.with_suffix(".tmp")
+    log = log_path()
+    tmp = log.with_suffix(".tmp")
     tmp.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in recs),
                    encoding="utf-8")
-    os.replace(tmp, LOG)
+    os.replace(tmp, log)
     print(f"{args.index}: {args.verdict}  {recs[args.index - 1]['question'][:60]}")
 
 
@@ -843,16 +1045,53 @@ def cmd_stats(args) -> None:
     docs, chunks = con.execute("SELECT COUNT(*) FROM docs").fetchone()[0], \
         con.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
     print(f"{docs} documents, {chunks} chunks, db {DB.stat().st_size / 1e6:.1f} MB")
+    fp = corpus_fingerprint(con)
+    print(f"corpus fingerprint: {fp['docs']} docs / {fp['chunks']} chunks / "
+          f"paths sha256 {fp['paths_sha256']}")
     for path, n in con.execute(
             "SELECT path, nchunks FROM docs ORDER BY nchunks DESC LIMIT 10"):
         print(f"  {n:5d}  {path}")
 
 
+def corpus_fingerprint(con: sqlite3.Connection) -> dict:
+    """A cheap identity for the corpus an index was built from.
+
+    Every score in the README was measured on private notes, so a reader can
+    never re-derive it. The doc count, the chunk count and a hash of the sorted
+    path list at least answer the question that matters after a re-index: is
+    this the same corpus those numbers describe?
+    """
+    import hashlib
+    paths = [r[0] for r in con.execute("SELECT path FROM docs ORDER BY path")]
+    digest = hashlib.sha256("\n".join(paths).encode()).hexdigest()[:12]
+    return {"docs": len(paths),
+            "chunks": con.execute("SELECT COUNT(*) FROM chunks").fetchone()[0],
+            "paths_sha256": digest}
+
+
+def _fingerprint() -> str | None:
+    """Fingerprint of the index in use, or None. Never raises into a log write."""
+    if not DB.exists():
+        return None
+    try:
+        con = connect()
+        try:
+            fp = corpus_fingerprint(con)
+        finally:
+            con.close()
+        return f"{fp['docs']}d/{fp['chunks']}c/{fp['paths_sha256']}"
+    except Exception:
+        return None
+
+
 def main() -> None:
-    global DB
+    global DB, LOG_OVERRIDE
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--db", default=str(DB),
                     help="index file (keep separate corpora in separate files)")
+    ap.add_argument("--log", default=None,
+                    help="query log path (default: queries.jsonl beside rag.db, "
+                         "<stem>.queries.jsonl beside any other --db)")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("index")
@@ -861,6 +1100,13 @@ def main() -> None:
                    help="comma-separated path fragments to skip")
     p.add_argument("--rebuild", action="store_true",
                    help="ignore existing hashes and rebuild the whole index")
+    p.add_argument("--min-chunk-chars", type=int, default=MIN_CHUNK_CHARS,
+                   help="drop chunks at or under this length (default 40; "
+                        "0 keeps every chunk)")
+    p.add_argument("--include-path", action="append", metavar="PATH",
+                   help="index this exact path even if its name trips the "
+                        "credential filter (repeatable; logged in the run "
+                        "summary and in the answers it feeds)")
     p.set_defaults(func=cmd_index)
 
     p = sub.add_parser("search")
@@ -904,6 +1150,8 @@ def main() -> None:
 
     args = ap.parse_args()
     DB = Path(args.db)
+    if args.log:
+        LOG_OVERRIDE = Path(args.log)
     args.func(args)
 
 
