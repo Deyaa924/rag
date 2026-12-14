@@ -17,8 +17,8 @@ Design choices, and why:
   * The prompt tells the model to answer only from the excerpts, and the score
     gate refuses clearly-unrelated questions before any model runs. Measured
     limits: the instruction alone did NOT stop invention with the 1.5B (3 of 4
-    adjacent questions answered with a substituted fact); the 3B refuses those
-    while still answering all 3 answerable questions. The gate filters
+    adjacent questions answered with a substituted fact); the wider 2B/3B/1.5B
+    control run found 5/8 vs 3/8 vs 1/8 of above-gate controls refused. The gate filters
     off-topic, not on-topic-but-unanswered.
 
 Usage
@@ -195,7 +195,7 @@ def chunk_text(text: str, size: int = CHUNK_CHARS) -> list[str]:
     out = []
     for c in chunks:                 # enforce the ceiling set by hard_split()
         out.extend(hard_split(c, size) if len(c) > size else [c])
-    return [c for c in out if len(c.strip()) > 40]
+    return [c for c in out if len(c.strip()) > 1]
 
 
 def split_long(para: str, size: int) -> list[str]:
@@ -570,7 +570,11 @@ def _run_server(payload: dict, endpoint: str) -> tuple[dict, float]:
             data = json.loads(r.read())
     finally:
         proc.terminate()
-        proc.wait(timeout=10)
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=10)
         fcntl.flock(lock, fcntl.LOCK_UN)
         lock.close()
     return data, time.time() - t0
@@ -664,7 +668,7 @@ def cmd_ask(args) -> None:
         return
 
     excerpts = "\n\n".join(
-        f"[{i + 1}] {Path(p).name}\n{t}" for i, (_, t, p) in enumerate(hits))
+        f"[{i + 1}] {'/'.join(Path(p).parts[-2:])}\n{t}" for i, (_, t, p) in enumerate(hits))
     diag(f"\nThinking locally ({Path(LLM).name})…")
     answer, dt = ask_chat(SYSTEM, f"Excerpts:\n\n{excerpts}\n\n"
                                   f"Question: {args.question}")
@@ -849,7 +853,7 @@ def cmd_stats(args) -> None:
 
 
 def main() -> None:
-    global DB
+    global DB, LOG
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--db", default=str(DB),
                     help="index file (keep separate corpora in separate files)")
@@ -904,6 +908,7 @@ def main() -> None:
 
     args = ap.parse_args()
     DB = Path(args.db)
+    LOG = DB.with_name("queries.jsonl")
     args.func(args)
 
 

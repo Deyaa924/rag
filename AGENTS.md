@@ -19,7 +19,7 @@ The command line, from this directory, inside `.venv`. There is no service.
 - Corpus root: `/home/de/Work` (hard-coded `ROOT`; `--root` and `--db` override)
 - Index: `rag.db` (regenerable — delete and re-run `index --rebuild`)
 - Query log: `queries.jsonl` (**not** regenerable — it is the training set)
-- Model default: `Qwen2.5-3B-Instruct-Q4_K_M.gguf`, overridable with `RAG_LLM`
+- Model default: `Qwen3.5-2B-Q4_K_M.gguf`, overridable with `RAG_LLM`
 - Env is **not** read from a `.env`: export the variables, or use `--` flags
 
 ## Surface
