@@ -7,6 +7,11 @@ that sentence appears in the retrieved excerpts. A fabricated or paraphrased
 answer cannot produce a verbatim quote.
 
 Measured, not assumed. Prints per-case behaviour and a summary.
+
+Repaired 2026-12-14: this called rag.ask_llama(), which no longer exists (it is
+ask_chat() and the server applies the model's own chat template), so the script
+raised AttributeError on its first case and the 4/7 it reports could not be
+reproduced. The hand-written ChatML markers are gone for the same reason.
 """
 import re
 import sys
@@ -41,8 +46,9 @@ results = []
 for question, answerable in CASES:
     hits = rag.search(question, 3)
     excerpts = "\n\n".join(
-        f"[{i + 1}] {p.split('/')[-1]}\n{t}" for i, (_, t, p) in enumerate(hits))
-    ans, dt = rag.ask_chat(SYSTEM_Q, f"Excerpts:\n\n{excerpts}\n\nQuestion: {question}", n_predict=200)
+        f"[{i + 1}] {rag.display_name(p)}\n{t}" for i, (_, t, p) in enumerate(hits))
+    ans, dt = rag.ask_chat(SYSTEM_Q, f"Excerpts:\n\n{excerpts}\n\n"
+                                     f"Question: {question}", n_predict=200)
 
     refused = "NOT IN NOTES" in ans.upper()
     m = re.search(r"QUOTE:\s*(.+)", ans, re.S)

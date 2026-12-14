@@ -2,6 +2,14 @@
 
 Saves vectors so variants can be re-scored without re-embedding.
 Ground truth is matched against the full document path, never the basename.
+
+Repaired 2026-12-14: `q, exp = line.split("\t")` unpacked eval.tsv into two
+columns when it has three plus a comment header, so the script died on
+ValueError before measuring anything. It also embedded the query without the
+bge instruction; it now goes through rag.embed_query like `ask` does. The
+recorded 62% -> 75% heading-prefix figures predate the prefix, so a re-run will
+not reproduce them exactly -- that is the prefix's ~0.02 score shift, not a
+regression.
 """
 import re
 import sys
@@ -60,13 +68,11 @@ def score(vecs, paths):
     m = TextEmbedding(rag.MODEL, threads=2)
     pos, neg = [], []
     for line in Path("eval.tsv").read_text().splitlines():
-        if not line.strip():
+        if not line.strip() or line.startswith("#"):
             continue
         cells = line.split("\t")
-        if len(cells) < 2:
-            continue
-        q, exp = cells[0].strip(), cells[1].strip()
-        v = next(iter(m.query_embed([q]))).astype(np.float32)
+        q, exp = cells[0], cells[1].strip()
+        v = rag.embed_query(m, q)
         sims = vecs @ v
         order = np.argsort(-sims)
         if exp.strip() == "-":

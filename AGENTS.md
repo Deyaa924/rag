@@ -18,7 +18,9 @@ The command line, from this directory, inside `.venv`. There is no service.
 
 - Corpus root: `/home/de/Work` (hard-coded `ROOT`; `--root` and `--db` override)
 - Index: `rag.db` (regenerable — delete and re-run `index --rebuild`)
-- Query log: `queries.jsonl` (**not** regenerable — it is the training set)
+- Query log: `queries.jsonl` (**not** regenerable — it is the training set). It
+  follows `--db`: a non-default database logs to `<stem>.queries.jsonl` beside
+  itself, so two corpora cannot share one training set. `--log` overrides it
 - Model default: `Qwen3.5-2B-Q4_K_M.gguf`, overridable with `RAG_LLM`
 - Env is **not** read from a `.env`: export the variables, or use `--` flags
 
@@ -26,6 +28,8 @@ The command line, from this directory, inside `.venv`. There is no service.
 
 ```sh
 .venv/bin/python rag.py index [--rebuild]      # incremental unless --rebuild
+.venv/bin/python rag.py index --include-path F # index one file the name filter skips
+.venv/bin/python rag.py index --min-chunk-chars 0   # keep chunks under 40 chars
 .venv/bin/python rag.py stats
 .venv/bin/python rag.py search "question"      # chunks + scores, no model
 .venv/bin/python rag.py ask "question"         # gate -> llama-server -> answer
@@ -68,7 +72,14 @@ loop uses to fall back to OpenCode — do not turn it into exit 1.
    `ask` logs one line, refusals included — those are the most useful rows.
 6. **One `llama-server` at a time** (flock, ~1.7 GB). Concurrent `ask` calls queue
    by design on an 8 GB machine; the queue is not a bug to remove.
-7. **`eval_all.tsv` is the canonical evaluation set** — 63 questions, 44 positive
+7. **The index says what it did not index.** Every `index` run ends with the
+   paths it skipped and the reason (`excluded path`, `name-hint: token`, over
+   size, unreadable) plus the chunks it dropped under `MIN_CHUNK_CHARS`. A file
+   missing from the index is indistinguishable from a note that says nothing,
+   so the omission has to be visible. `--include-path` names one exact path to
+   override the credential filter; it is logged in the run summary because that
+   text reaches prompts and the query log.
+8. **`eval_all.tsv` is the canonical evaluation set** — 63 questions, 44 positive
    and 19 negative, columns *question · expected file · phrase · source*. The
    `source` column matters: `tuned` was written with the passages already read
    (optimistic), `blind` from titles only (realistic). Never quote a blended score
@@ -109,5 +120,9 @@ nothing here.
 
 - None of its own. It indexes whatever is under the root, including repositories
   containing `.env` files; `SKIP_NAME_HINTS` excludes `.env`, `id_rsa`,
-  `secret`/`credential`/`password`-shaped names — keep that filter when changing
-  the walker, or the index starts carrying tokens into prompts.
+  `secret`/`credential`/`password`/`token`-shaped names — keep that filter when
+  changing the walker, or the index starts carrying tokens into prompts. The
+  filter is substring-based and deliberately over-broad: `token-budget.md` is a
+  topic, not a credential, and it is skipped anyway. The fix for that is
+  visibility (`--include-path` for one named file, reported every run), never a
+  shorter word list.
