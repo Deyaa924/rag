@@ -46,14 +46,15 @@ loop uses to fall back to OpenCode — do not turn it into exit 1.
 
 1. **The abstention gate is a measured number, not a taste.** Default
    `--min-score 0.62`; the comment in `rag.py` records the measurement that
-   produced it: re-derived 2026-12-09 on the live tree (44 answerable, 19
-   controls, 5,032 chunks, with the bge query prefix applied), the lowest
-   answerable question scores 0.590 and the highest control 0.763, so the two
-   overlap and no cut is clean: 0.62 costs 1 false refusal and 8 false accepts,
-   0.64 costs 3 and 7, 0.66 costs 4 and 7. The prefix lowers every score by
-   ~0.02, which is why the cut moved from 0.63 to 0.62 while the error counts
-   stayed at 1 and 8. Re-measure whenever the corpus, the eval set, the model or
-   the prefix changes — `threshold.py` must be run against the same query path
+   produced it: re-derived 2026-12-14 on the repaired tree (44 answerable, 19
+   controls, 5,426 chunks, bge query prefix), the lowest answerable question
+   scores 0.590 and the highest control 0.763, so no cut is clean: 0.62 costs
+   2 false refusals and 9 false accepts, 0.64/0.65 cost 3 and 7, 0.66 costs 4
+   and 7. The 0.64/0.65 point is a trade — one more refusal for two fewer
+   accepts — not the strict win that justifies churning the default, and the
+   sweep is fitted and scored on the same 63 rows, so one-question deltas are
+   noise. Re-measure whenever the corpus, the eval set, the model or the
+   prefix changes — `threshold.py` must be run against the same query path
    `ask` uses, which is why both call `rag.embed_query`.
 2. **No model reliably obeys "answer only from the excerpts" — measure refusal
    behaviour on the controls, not on the prompt.** Measured 2026-12-09 over all

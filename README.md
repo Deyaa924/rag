@@ -210,8 +210,9 @@ chunk wins; the filter drops rows; the speaker hears the prose that remains.
 
 ## Known limitations
 
-- Passage selection is the weak spot: passage@4 52% vs file@4 83% on the current
-  63-row set (44 answerable, 19 controls). For `rag.py`, a cross-encoder
+- Passage selection is the weak spot: passage@4 48% vs file@4 75% on the
+  63-row set (44 answerable, 19 controls), measured 2026-12-14 on the repaired
+  5,426-chunk corpus. For `rag.py`, a cross-encoder
   re-ranker was measured twice and **not adopted**. On the 19-question set at top-12 it looked like a win
   (passage@4 42% -> 53%, hit@1 63% -> 68%); on the enlarged 29-question set the
   same configuration gave hit@1 59% -> 62%, file@4 83% -> **76%**, passage@4

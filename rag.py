@@ -115,13 +115,14 @@ SKIP_DIRS = {".venv", "node_modules", ".git", "backups", "__pycache__",
 # under the 0.67 gate, so indexing our own notes opens no false-accept hole.
 
 # The abstention threshold, measured against eval_all.tsv on this corpus.
-# Re-derived 2026-12-09 on the live tree (44 answerable, 19 controls, 5,032
-# chunks, with the query prefix below): 0.62 costs 1 false refusal and 8 false
-# accepts. Without the prefix the cut was 0.63 for the same 1 and 8 -- the
-# prefix lowers every score by ~0.02, so the threshold follows it down. Both are
-# not trade-offs against the 2026-11-04 subset (0.67 = 3/3, 0.62 = 1/4), where
-# every step traded one error class for the other; the corpus change broke the
-# tie. Separation is still not clean: lowest answerable 0.590, highest control
+# Re-derived 2026-12-14 on the repaired tree (44 answerable, 19 controls,
+# 5,426 chunks, query prefix, floor 1): 0.62 costs 2 false refusals and 9
+# false accepts. The in-sample minimum is 0.64/0.65 at 3 and 7 -- a trade of
+# one more refusal for two fewer accepts, not the strict win that would justify
+# churning the default (one question on this set is 2.3 points, and the sweep
+# is fitted and scored on the same 63 rows). History: 2026-12-09 measured
+# 1/8 at 0.62 on the 5,032-chunk tree; the 2026-11-04 subset gave 0.67 = 3/3.
+# Separation is still not clean: lowest answerable 0.590, highest control
 # 0.763. Re-run threshold.py when the corpus, the eval set or the model changes.
 MIN_SCORE = 0.62
 # Default exclusion, measured: gods-eye-view alone was 2,027 of 2,551 chunks
