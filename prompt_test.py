@@ -1,4 +1,10 @@
-"""Does a stricter system prompt fix silent substitution? Measured, not assumed."""
+"""Does a stricter system prompt fix silent substitution? Measured, not assumed.
+
+    ans, dt = rag.ask_chat(STRICT, f"Excerpts:\n\n{excerpts}\n\n"
+                                   f"Question: {q}", n_predict=180)
+raised AttributeError before measuring anything. Now uses ask_chat(), which lets
+the server apply the model's own chat template instead of hand-written ChatML.
+"""
 import sys, rag
 
 STRICT = (
@@ -24,10 +30,10 @@ CASES = [
 ok = 0
 for q, answerable in CASES:
     hits = rag.search(q, 3)
-    excerpts = "\n\n".join(f"[{i+1}] {p.split('/')[-1]}\n{t}" for i, (_, t, p) in enumerate(hits))
-    prompt = (f"<|im_start|>system\n{STRICT}<|im_end|>\n<|im_start|>user\n"
-              f"Excerpts:\n\n{excerpts}\n\nQuestion: {q}<|im_end|>\n<|im_start|>assistant\n")
-    ans, dt = rag.ask_llama(prompt, n_predict=180)
+    excerpts = "\n\n".join(f"[{i+1}] {rag.display_name(p)}\n{t}"
+                            for i, (_, t, p) in enumerate(hits))
+    ans, dt = rag.ask_chat(STRICT, f"Excerpts:\n\n{excerpts}\n\n"
+                                   f"Question: {q}", n_predict=180)
     refused = "NOT IN NOTES" in ans
     good = refused != answerable
     ok += good
