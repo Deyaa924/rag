@@ -36,7 +36,7 @@ ranks_before, ranks_after, files_after, times = [], [], [], []
 for question, expected, phrase in cases:
     if expected == "-":
         continue
-    q = next(iter(embedder.query_embed([question]))).astype(np.float32)
+    q = rag.embed_query(embedder, question)
     sims = mat @ q
     cand = np.argsort(-sims)[:CANDS]
 

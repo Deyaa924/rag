@@ -42,10 +42,7 @@ for question, answerable in CASES:
     hits = rag.search(question, 3)
     excerpts = "\n\n".join(
         f"[{i + 1}] {p.split('/')[-1]}\n{t}" for i, (_, t, p) in enumerate(hits))
-    prompt = (f"<|im_start|>system\n{SYSTEM_Q}<|im_end|>\n<|im_start|>user\n"
-              f"Excerpts:\n\n{excerpts}\n\nQuestion: {question}<|im_end|>\n"
-              f"<|im_start|>assistant\n")
-    ans, dt = rag.ask_llama(prompt, n_predict=200)
+    ans, dt = rag.ask_chat(SYSTEM_Q, f"Excerpts:\n\n{excerpts}\n\nQuestion: {question}", n_predict=200)
 
     refused = "NOT IN NOTES" in ans.upper()
     m = re.search(r"QUOTE:\s*(.+)", ans, re.S)

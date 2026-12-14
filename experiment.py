@@ -62,7 +62,10 @@ def score(vecs, paths):
     for line in Path("eval.tsv").read_text().splitlines():
         if not line.strip():
             continue
-        q, exp = line.split("\t")
+        cells = line.split("\t")
+        if len(cells) < 2:
+            continue
+        q, exp = cells[0].strip(), cells[1].strip()
         v = next(iter(m.query_embed([q]))).astype(np.float32)
         sims = vecs @ v
         order = np.argsort(-sims)
